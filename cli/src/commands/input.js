@@ -25,28 +25,28 @@ import { resolveSelectorFallback, smartSettleObserve, speedToSettleMs } from './
 import { sendIpcCommand } from '../ipc/client.js';
 
 export const INPUT_HELP = {
-  tap: `Usage: omnipilot tap (--x <int> --y <int> | --text <str> | --content-desc <str> | --resource-id <str> | --ref <eN>) [--nth <n>] [--duration 50] [--speed fast|normal|human] [--observe] [--observe-diff] [--settle-ms <ms>] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  click: `Usage: omnipilot click (--x <int> --y <int> | --text <str> | --content-desc <str> | --ref <eN>) [--button left|right|middle] [--clicks 1] [--duration 50] [--speed fast|normal|human] [--observe] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  move: `Usage: omnipilot move (--x <int> --y <int> | --waypoints '[[x,y],...]') [--duration 250] [--curve <int>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  scroll: `Usage: omnipilot scroll [--x <int> --y <int>] (--direction up|down|left|right [--amount 3] | --dx <int> --dy <int>) [--duration 200] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]\n`,
-  'long-press': `Usage: omnipilot long-press (--x <int> --y <int> | --text <str> | --content-desc <str> | --ref <eN>) [--duration 600] [--observe] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  swipe: `Usage: omnipilot swipe --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--duration 300] [--hold-start-ms 0] [--hold-end-ms 0] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--curve <int>] [--jitter <px>] [--target <dev>] [--json]\n`,
-  drag: `Usage: omnipilot drag --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--duration 300] [--hold-start-ms 150] [--hold-end-ms 100] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--curve <int>] [--jitter <px>] [--target <dev>] [--json]\n`,
-  pinch: `Usage: omnipilot pinch --x <int> --y <int> --scale <float> [--spread 250] [--duration 350] [--human] [--target <dev>] [--json]\n`,
-  gesture: `Usage: omnipilot gesture (--strokes '<json>' | --segments '<json>') [--smooth] [--target <dev>] [--json]\n`,
-  'multi-tap': `Usage: omnipilot multi-tap (--points '[[x1,y1],[x2,y2],...]' | --point x,y --point x,y ...) [--duration 50] [--stagger-ms 0] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  joystick: `Usage: omnipilot joystick --x <int> --y <int> (--angle <deg> --distance <px> | --dx <int> --dy <int> | --waypoints '[[x,y],...]') [--move-ms 120] [--hold-ms 500] [--buttons '<json>'] [--human] [--jitter <px>] [--target <dev>] [--json]
+  tap: `Usage: omniarm tap (--x <int> --y <int> | --text <str> | --content-desc <str> | --resource-id <str> | --ref <eN>) [--nth <n>] [--duration 50] [--speed fast|normal|human] [--observe] [--observe-diff] [--settle-ms <ms>] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  click: `Usage: omniarm click (--x <int> --y <int> | --text <str> | --content-desc <str> | --ref <eN>) [--button left|right|middle] [--clicks 1] [--duration 50] [--speed fast|normal|human] [--observe] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  move: `Usage: omniarm move (--x <int> --y <int> | --waypoints '[[x,y],...]') [--duration 250] [--curve <int>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  scroll: `Usage: omniarm scroll [--x <int> --y <int>] (--direction up|down|left|right [--amount 3] | --dx <int> --dy <int>) [--duration 200] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]\n`,
+  'long-press': `Usage: omniarm long-press (--x <int> --y <int> | --text <str> | --content-desc <str> | --ref <eN>) [--duration 600] [--observe] [--action-id <id>] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  swipe: `Usage: omniarm swipe --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--duration 300] [--hold-start-ms 0] [--hold-end-ms 0] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--curve <int>] [--jitter <px>] [--target <dev>] [--json]\n`,
+  drag: `Usage: omniarm drag --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--duration 300] [--hold-start-ms 150] [--hold-end-ms 100] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--curve <int>] [--jitter <px>] [--target <dev>] [--json]\n`,
+  pinch: `Usage: omniarm pinch --x <int> --y <int> --scale <float> [--spread 250] [--duration 350] [--human] [--target <dev>] [--json]\n`,
+  gesture: `Usage: omniarm gesture (--strokes '<json>' | --segments '<json>') [--smooth] [--target <dev>] [--json]\n`,
+  'multi-tap': `Usage: omniarm multi-tap (--points '[[x1,y1],[x2,y2],...]' | --point x,y --point x,y ...) [--duration 50] [--stagger-ms 0] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  joystick: `Usage: omniarm joystick --x <int> --y <int> (--angle <deg> --distance <px> | --dx <int> --dy <int> | --waypoints '[[x,y],...]') [--move-ms 120] [--hold-ms 500] [--buttons '<json>'] [--human] [--jitter <px>] [--target <dev>] [--json]
   Angle convention: 0=right, 90=up, 180=left, 270=down.\n`,
-  'two-finger-swipe': `Usage: omnipilot two-finger-swipe --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--spacing 140] [--duration 350] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
-  rotate: `Usage: omnipilot rotate --x <int> --y <int> --angle <deg> [--radius 200] [--start-angle 0] [--duration 400] [--human] [--target <dev>] [--json]\n`,
-  combo: `Usage: omnipilot combo (--steps '<json>' | --x <int> --y <int> --count <1..50> [--interval-ms 40] [--duration-ms 30] [--jitter <px>] [--human]) [--repeat <1..20>] [--target <dev>] [--json]
+  'two-finger-swipe': `Usage: omniarm two-finger-swipe --x1 <int> --y1 <int> --x2 <int> --y2 <int> [--spacing 140] [--duration 350] [--human] [--jitter <px>] [--target <dev>] [--json]\n`,
+  rotate: `Usage: omniarm rotate --x <int> --y <int> --angle <deg> [--radius 200] [--start-angle 0] [--duration 400] [--human] [--target <dev>] [--json]\n`,
+  combo: `Usage: omniarm combo (--steps '<json>' | --x <int> --y <int> --count <1..50> [--interval-ms 40] [--duration-ms 30] [--jitter <px>] [--human]) [--repeat <1..20>] [--target <dev>] [--json]
   Step types: tap, click, move, scroll, swipe, multi_tap, wait, key, type, joystick (max ${MAX_COMBO_STEPS} steps, 60s cap).\n`,
-  'rapid-tap': `Usage: omnipilot rapid-tap --x <int> --y <int> [--count 5] [--interval-ms 40] [--duration-ms 30] [--jitter <px>] [--human] [--target <dev>] [--json]\n`,
-  type: `Usage: omnipilot type --text "<string>" [--into-text <str> | --into-desc <str> | --into-id <str> | --into-ref <eN>] [--into-nth <n>] [--clear] [--submit] [--mode auto|paste|step] [--delay-ms <ms>] [--speed fast|normal|human] [--observe] [--observe-diff] [--action-id <id>] [--human] [--target <dev>] [--json]\n`,
-  key: `Usage: omnipilot key --key <KEY|MOD+KEY> [--action press|down|up] [--repeat 1] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]
+  'rapid-tap': `Usage: omniarm rapid-tap --x <int> --y <int> [--count 5] [--interval-ms 40] [--duration-ms 30] [--jitter <px>] [--human] [--target <dev>] [--json]\n`,
+  type: `Usage: omniarm type --text "<string>" [--into-text <str> | --into-desc <str> | --into-id <str> | --into-ref <eN>] [--into-nth <n>] [--clear] [--submit] [--mode auto|paste|step] [--delay-ms <ms>] [--speed fast|normal|human] [--observe] [--observe-diff] [--action-id <id>] [--human] [--target <dev>] [--json]\n`,
+  key: `Usage: omniarm key --key <KEY|MOD+KEY> [--action press|down|up] [--repeat 1] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]
   Examples: --key HOME | --key CTRL+W | --key CTRL+SHIFT+T | --key ALT+TAB | --key UP | --key F5\n`,
-  hotkey: `Usage: omnipilot hotkey --keys <MOD+KEY> [--action press|down|up] [--repeat 1] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]
-  Example: omnipilot hotkey --keys CTRL+W\n`,
+  hotkey: `Usage: omniarm hotkey --keys <MOD+KEY> [--action press|down|up] [--repeat 1] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--human] [--target <dev>] [--json]
+  Example: omniarm hotkey --keys CTRL+W\n`,
 };
 
 function estimateHumanDurationUpperBound(durationMs, human) {

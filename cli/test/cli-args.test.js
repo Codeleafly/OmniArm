@@ -11,7 +11,7 @@ import { buildSmartConnectUrl, sanitizeBaseName } from '../src/commands/helpers.
 import { ERROR_CODES, ProtocolError } from '../src/protocol/schema.js';
 
 const execFileAsync = promisify(execFile);
-const CLI_BIN = fileURLToPath(new URL('../bin/omnipilot.js', import.meta.url));
+const CLI_BIN = fileURLToPath(new URL('../bin/omniarm.js', import.meta.url));
 const CLI_PKG = fileURLToPath(new URL('../package.json', import.meta.url));
 
 async function runCli(args, env = {}) {
@@ -28,7 +28,7 @@ async function runCli(args, env = {}) {
 test('prints --help and --version cleanly including cross-platform and gaming commands', async () => {
   const help = await runCli(['--help']);
   assert.equal(help.code, 0);
-  assert.match(help.stdout, /OmniPilot CLI/);
+  assert.match(help.stdout, /OmniArm CLI/);
   assert.match(help.stdout, /screenshot/);
   assert.match(help.stdout, /click/);
   assert.match(help.stdout, /move/);
@@ -84,10 +84,10 @@ test('prints --help and --version cleanly including cross-platform and gaming co
 test('cli package.json and entrypoint remain cleanly globally installable', async () => {
   const pkg = JSON.parse(await fs.readFile(CLI_PKG, 'utf8'));
   assert.deepEqual(pkg.dependencies ?? {}, {});
-  assert.equal(pkg.name, 'omnipilot');
+  assert.equal(pkg.name, 'omniarm');
   assert.equal(pkg.version, VERSION);
-  assert.equal(pkg.bin?.omnipilot, './bin/omnipilot.js');
-  assert.equal(pkg.bin?.omnic, './bin/omnipilot.js');
+  assert.equal(pkg.bin?.omniarm, './bin/omniarm.js');
+  assert.equal(pkg.bin?.omnia, './bin/omniarm.js');
   assert.ok(Array.isArray(pkg.files) && pkg.files.includes('bin/') && pkg.files.includes('src/'));
 
   const binSource = await fs.readFile(CLI_BIN, 'utf8');
@@ -164,44 +164,44 @@ test('validates CLI arguments, negative numeric flags, and emits structured --js
 
   const emptyHome = await fs.mkdtemp(path.join(os.tmpdir(), 'op-args-'));
   try {
-    const noDaemon = await runCli(['status', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const noDaemon = await runCli(['status', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(noDaemon.code, 1);
     assert.equal(JSON.parse(noDaemon.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const negDelta = await runCli(['joystick', '--x', '240', '--y', '1800', '--dx', '-120', '--dy', '-40', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(negDelta.code, 1);
     assert.equal(JSON.parse(negDelta.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const negScroll = await runCli(['scroll', '--dx', '-3', '--dy', '-5', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(negScroll.code, 1);
     assert.equal(JSON.parse(negScroll.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const negCurve = await runCli(['swipe', '--x1', '500', '--y1', '1400', '--x2', '500', '--y2', '500', '--curve', '-45', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(negCurve.code, 1);
     assert.equal(JSON.parse(negCurve.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const missingLocal = await runCli(
       ['files', 'write', '--in', path.join(emptyHome, 'nonexistent.bin'), '--path', 'out.bin', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(missingLocal.code, 2);
     assert.equal(JSON.parse(missingLocal.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const textValueOnly = await runCli(['type', '--text=--json'], { OMNIPILOT_HOME: emptyHome });
+    const textValueOnly = await runCli(['type', '--text=--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(textValueOnly.code, 1);
     assert.match(textValueOnly.stderr, /ERR_DAEMON_NOT_RUNNING/);
 
-    const dashText = await runCli(['type', '--text', '-foo', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const dashText = await runCli(['type', '--text', '-foo', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(dashText.code, 1);
     assert.equal(JSON.parse(dashText.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
-    const dashPath = await runCli(['files', 'ls', '--path', '-weird-dir', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const dashPath = await runCli(['files', 'ls', '--path', '-weird-dir', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(dashPath.code, 1);
     assert.equal(JSON.parse(dashPath.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
@@ -209,121 +209,121 @@ test('validates CLI arguments, negative numeric flags, and emits structured --js
     assert.equal(missingTextVal.code, 2);
     assert.match(missingTextVal.stderr, /ERR_INVALID_PAYLOAD/);
 
-    const afterDoubleDash = await runCli(['status', '--', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const afterDoubleDash = await runCli(['status', '--', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(afterDoubleDash.code, 2);
     assert.equal(afterDoubleDash.stdout, '');
     assert.match(afterDoubleDash.stderr, /ERR_INVALID_PAYLOAD/);
 
-    const badLaunch = await runCli(['launch', '--component', 'no.slash', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badLaunch = await runCli(['launch', '--component', 'no.slash', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badLaunch.code, 2);
     assert.equal(JSON.parse(badLaunch.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const badUrl = await runCli(['open-url', '--url', 'not_a_url', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badUrl = await runCli(['open-url', '--url', 'not_a_url', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badUrl.code, 2);
     assert.equal(JSON.parse(badUrl.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const badComboJson = await runCli(['combo', '--steps', '{"not":"array"}', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badComboJson = await runCli(['combo', '--steps', '{"not":"array"}', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badComboJson.code, 2);
     assert.equal(JSON.parse(badComboJson.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const badJoystickCombo = await runCli(['joystick', '--x', '240', '--y', '1800', '--angle', '90', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(badJoystickCombo.code, 2);
     assert.equal(JSON.parse(badJoystickCombo.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const badMultiTapPoints = await runCli(['multi-tap', '--points', '[[100,100]]', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(badMultiTapPoints.code, 2);
     assert.equal(JSON.parse(badMultiTapPoints.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const badTwoFinger = await runCli(
       ['two-finger-swipe', '--x1', '100', '--y1', '100', '--x2', '200', '--y2', '200', '--spacing', '2', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(badTwoFinger.code, 2);
     assert.equal(JSON.parse(badTwoFinger.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const badGestureBadStartMs = await runCli(
       ['gesture', '--strokes', '[{"points":[[10,20]],"startMs":"bad"}]', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(badGestureBadStartMs.code, 2);
     assert.equal(JSON.parse(badGestureBadStartMs.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const dragHelpMissing = await runCli(['drag', '--x1', '10', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const dragHelpMissing = await runCli(['drag', '--x1', '10', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(dragHelpMissing.code, 2);
     assert.equal(JSON.parse(dragHelpMissing.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const dragValid = await runCli(['drag', '--x1', '10', '--y1', '20', '--x2', '300', '--y2', '400', '--human', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(dragValid.code, 1);
     assert.equal(JSON.parse(dragValid.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const badSwipeHold = await runCli(
       ['swipe', '--x1', '10', '--y1', '20', '--x2', '100', '--y2', '200', '--hold-start-ms', '35000', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(badSwipeHold.code, 2);
     assert.equal(JSON.parse(badSwipeHold.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const humanTypeValid = await runCli(['type', '--text', 'hello world', '--human', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(humanTypeValid.code, 1);
     assert.equal(JSON.parse(humanTypeValid.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const humanPinchValid = await runCli(['pinch', '--x', '500', '--y', '500', '--scale', '1.4', '--human', '--json'], {
-      OMNIPILOT_HOME: emptyHome,
+      OMNIARM_HOME: emptyHome,
     });
     assert.equal(humanPinchValid.code, 1);
     assert.equal(JSON.parse(humanPinchValid.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const comboTypeRepeatValid = await runCli(
       ['combo', '--steps', '[{"type":"tap","x":10,"y":20},{"type":"type","text":"gg","human":true},{"type":"key","key":"ENTER"}]', '--repeat', '3', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(comboTypeRepeatValid.code, 1);
     assert.equal(JSON.parse(comboTypeRepeatValid.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const badComboRepeat = await runCli(
       ['combo', '--x', '10', '--y', '20', '--count', '2', '--repeat', '21', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(badComboRepeat.code, 2);
     assert.equal(JSON.parse(badComboRepeat.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const badBrowserSub = await runCli(['browser', 'bogus', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badBrowserSub = await runCli(['browser', 'bogus', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badBrowserSub.code, 2);
     assert.equal(JSON.parse(badBrowserSub.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const badBrowserEval = await runCli(['browser', 'eval', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badBrowserEval = await runCli(['browser', 'eval', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badBrowserEval.code, 2);
     assert.equal(JSON.parse(badBrowserEval.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
-    const badBrowserUrl = await runCli(['browser', 'new-tab', '--url', 'no-scheme', '--json'], { OMNIPILOT_HOME: emptyHome });
+    const badBrowserUrl = await runCli(['browser', 'new-tab', '--url', 'no-scheme', '--json'], { OMNIARM_HOME: emptyHome });
     assert.equal(badBrowserUrl.code, 2);
     assert.equal(JSON.parse(badBrowserUrl.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const validBrowserEval = await runCli(
       ['browser', 'eval', '--target', 'browser', '--tab-id', '12', '--script', 'document.title', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(validBrowserEval.code, 1);
     assert.equal(JSON.parse(validBrowserEval.stdout).error.code, ERROR_CODES.ERR_DAEMON_NOT_RUNNING);
 
     const invalidWebviewShot = await runCli(
       ['screenshot', '--target', 'android', '--method', 'webview', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(invalidWebviewShot.code, 2);
     assert.equal(JSON.parse(invalidWebviewShot.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
 
     const invalidShotMethod = await runCli(
       ['screenshot', '--method', 'telepathy', '--json'],
-      { OMNIPILOT_HOME: emptyHome },
+      { OMNIARM_HOME: emptyHome },
     );
     assert.equal(invalidShotMethod.code, 2);
     assert.equal(JSON.parse(invalidShotMethod.stdout).error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);

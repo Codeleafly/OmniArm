@@ -10,13 +10,13 @@ import {
   printResult,
 } from './helpers.js';
 
-export const FILES_HELP = `Usage: omnipilot files <ls|read|write|mkdir> [options]
+export const FILES_HELP = `Usage: omniarm files <ls|read|write|mkdir> [options]
 
 Manage files on the connected device (all-files in github flavor / desktop root, SAF folder in play flavor).
 
 Subcommands:
   ls     [--path "<dir>"] [--target <dev>]
-  read   --path "<remote_file>" [--out <local_file>] [--out-dir ./files_omniC] [--target <dev>]
+  read   --path "<remote_file>" [--out <local_file>] [--out-dir ./files_omniArm] [--target <dev>]
   write  --in <local_file> --path "<remote_file>" [--target <dev>]
   mkdir  --path "<dir>" [--target <dev>]
 `;
@@ -32,7 +32,7 @@ export async function runFilesCommand(args) {
     case 'ls': {
       const { values } = parseCommandArgs(rest, { path: { type: 'string', default: '' } });
       if (values.help) {
-        process.stdout.write('Usage: omnipilot files ls [--path "<dir>"] [--target <dev>] [--json]\n');
+        process.stdout.write('Usage: omniarm files ls [--path "<dir>"] [--target <dev>] [--json]\n');
         return;
       }
       const res = await dispatchDeviceCommand({
@@ -57,7 +57,7 @@ export async function runFilesCommand(args) {
         'out-dir': { type: 'string', default: DEFAULT_FILES_DIR },
       });
       if (values.help) {
-        process.stdout.write('Usage: omnipilot files read --path "<remote_file>" [--out <local_path>] [--out-dir ./files_omniC] [--target <dev>] [--json]\n');
+        process.stdout.write('Usage: omniarm files read --path "<remote_file>" [--out <local_path>] [--out-dir ./files_omniArm] [--target <dev>] [--json]\n');
         return;
       }
       if (!values.path) {
@@ -112,7 +112,7 @@ export async function runFilesCommand(args) {
         path: { type: 'string' },
       });
       if (values.help) {
-        process.stdout.write('Usage: omnipilot files write --in <local_file> --path "<remote_file>" [--target <dev>] [--json]\n');
+        process.stdout.write('Usage: omniarm files write --in <local_file> --path "<remote_file>" [--target <dev>] [--json]\n');
         return;
       }
       if (!values.in || !values.path) {
@@ -162,7 +162,7 @@ export async function runFilesCommand(args) {
     case 'mkdir': {
       const { values } = parseCommandArgs(rest, { path: { type: 'string' } });
       if (values.help) {
-        process.stdout.write('Usage: omnipilot files mkdir --path "<dir>" [--target <dev>] [--json]\n');
+        process.stdout.write('Usage: omniarm files mkdir --path "<dir>" [--target <dev>] [--json]\n');
         return;
       }
       if (!values.path) {

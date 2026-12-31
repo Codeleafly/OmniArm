@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OmniPilot"
+rootProject.name = "OmniArm"
 include(":app")

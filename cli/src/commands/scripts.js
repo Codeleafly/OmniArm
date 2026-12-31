@@ -1,5 +1,5 @@
 /**
- * OmniScript library manager (~/.omnipilot/scripts/<name>.omni).
+ * OmniScript library manager (~/.omniarm/scripts/<name>.omni).
  * Supports save/list/show/delete/export/import and {{var=default}} parameterization.
  * Zero external dependencies and strict path-traversal protection.
  */

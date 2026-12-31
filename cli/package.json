@@ -1,13 +1,13 @@
 {
-  "name": "omnipilot",
+  "name": "omniarm",
   "version": "0.0.1-alpha",
-  "description": "Zero-dependency cross-platform remote device automation bridge CLI (Android, Windows, Linux, macOS) for AI coding agents and developers.",
+  "description": "Zero-dependency AI-agent CLI, MCP server, and virtual ESP32 arm simulator for the OmniArm 4-DOF desktop robotic arm.",
   "type": "module",
   "main": "./src/config.js",
   "bin": {
-    "omnipilot": "./bin/omnipilot.js",
-    "omnic": "./bin/omnipilot.js",
-    "omnipilot-mcp": "./bin/omnipilot-mcp.js"
+    "omniarm": "./bin/omniarm.js",
+    "omnia": "./bin/omniarm.js",
+    "omniarm-mcp": "./bin/omniarm-mcp.js"
   },
   "files": [
     "bin/",
@@ -15,12 +15,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Codeleafly/OmniPilot.git",
+    "url": "git+https://github.com/Codeleafly/OmniArm.git",
     "directory": "cli"
   },
-  "homepage": "https://github.com/Codeleafly/OmniPilot#readme",
+  "homepage": "https://github.com/Codeleafly/OmniArm#readme",
   "bugs": {
-    "url": "https://github.com/Codeleafly/OmniPilot/issues"
+    "url": "https://github.com/Codeleafly/OmniArm/issues"
   },
   "scripts": {
     "check": "find . -name '*.js' -not -path './node_modules/*' -print0 | xargs -0 -n1 node --check",

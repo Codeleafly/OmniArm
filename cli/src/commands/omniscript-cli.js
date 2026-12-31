@@ -1,7 +1,7 @@
 /**
- * CLI handlers for OmniScript (`omnic script`), high-speed batched drawing (`omnic draw`),
- * multi-field forms (`omnic form`), region hash (`omnic region`), highlight (`omnic highlight`),
- * System 1 UI queries (`omnic query`), and action-history replay (`omnic history`).
+ * CLI handlers for OmniScript (`omnia script`), high-speed batched drawing (`omnia draw`),
+ * multi-field forms (`omnia form`), region hash (`omnia region`), highlight (`omnia highlight`),
+ * System 1 UI queries (`omnia query`), and action-history replay (`omnia history`).
  */
 
 import fs from 'node:fs/promises';
@@ -30,15 +30,15 @@ import {
   printResult,
 } from './helpers.js';
 
-export const SCRIPT_HELP = `Usage: omnipilot script (--file <path> | --code <text> | --run <name> | --save <name> | --list | --show <name> | --delete <name> | --export <name> --out <file> | --import <name> --in <file>) [options]
+export const SCRIPT_HELP = `Usage: omniarm script (--file <path> | --code <text> | --run <name> | --save <name> | --list | --show <name> | --delete <name> | --export <name> --out <file> | --import <name> --in <file>) [options]
 
 Run, lint, profile, and manage flat zero-AST OmniScript micro-DSL automation scripts.
 
 Options:
   --file <path>         Load script from a .omni file
   --code <text>         Inline OmniScript source
-  --run <name>          Run a saved script from ~/.omnipilot/scripts/
-  --save <name>         Save script source to ~/.omnipilot/scripts/<name>.omni
+  --run <name>          Run a saved script from ~/.omniarm/scripts/
+  --save <name>         Save script source to ~/.omniarm/scripts/<name>.omni
   --list                List saved scripts
   --show <name>         Print a saved script
   --delete <name>       Delete a saved script
@@ -53,7 +53,7 @@ Options:
   -h, --help            Show this help message
 `;
 
-export const DRAW_HELP = `Usage: omnipilot draw (--ops '<json>' | --ops-file <path>) [options]
+export const DRAW_HELP = `Usage: omniarm draw (--ops '<json>' | --ops-file <path>) [options]
 
 Execute high-speed native batched drawing/painting strokes with zero LLM round-trip per stroke.
 Primitives: line, polyline, rect, fill_rect, triangle, polygon, fill_poly, circle, fill_circle,
@@ -73,27 +73,27 @@ Options:
   -h, --help            Show this help message
 `;
 
-export const FORM_HELP = `Usage: omnipilot form --fields '<json>' [--submit] [--submit-selector '<json>'] [--target <dev>] [--json]
+export const FORM_HELP = `Usage: omniarm form --fields '<json>' [--submit] [--submit-selector '<json>'] [--target <dev>] [--json]
 
 Sequentially focus, verify, and fill multiple form fields in a single call.
 `;
 
-export const REGION_HELP = `Usage: omnipilot region --x <px> --y <px> --w <px> --h <px> [--prev-hash <hex>] [--watch] [--timeout-ms <ms>] [--target <dev>] [--json]
+export const REGION_HELP = `Usage: omniarm region --x <px> --y <px> --w <px> --h <px> [--prev-hash <hex>] [--watch] [--timeout-ms <ms>] [--target <dev>] [--json]
 
 Compute fast cropped region hash (or watch region until change) without sending full PNGs.
 `;
 
-export const HIGHLIGHT_HELP = `Usage: omnipilot highlight --x <px> --y <px> [--radius <px>] [--duration-ms <ms>] [--color <hex>] [--target <dev>] [--json]
+export const HIGHLIGHT_HELP = `Usage: omniarm highlight --x <px> --y <px> [--radius <px>] [--duration-ms <ms>] [--color <hex>] [--target <dev>] [--json]
 
 Flash a click-through target highlight ring on screen (screenshot-excluded where supported).
 `;
 
-export const QUERY_HELP = `Usage: omnipilot query <find|exists|count|extract-text|dump-table> [--text <s>] [--content-desc <s>] [--resource-id <s>] [--class-name <s>] [--contains] [--target <dev>] [--json]
+export const QUERY_HELP = `Usage: omniarm query <find|exists|count|extract-text|dump-table> [--text <s>] [--content-desc <s>] [--resource-id <s>] [--class-name <s>] [--contains] [--target <dev>] [--json]
 
 Instant System 1 UI query & data extractor over compact observe snapshot.
 `;
 
-export const HISTORY_HELP = `Usage: omnipilot history [--limit <n>] [--to-script] [--save-script <name>] [--clear] [--json]
+export const HISTORY_HELP = `Usage: omniarm history [--limit <n>] [--to-script] [--save-script <name>] [--clear] [--json]
 
 Inspect recent daemon actions or export them as a reusable OmniScript (.omni) file.
 `;

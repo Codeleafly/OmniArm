@@ -13,11 +13,11 @@ import {
 } from '../src/ws/frames.js';
 
 test('encodes and parses 7-bit masked text frame', () => {
-  const frame = encodeTextFrame('hello omnipilot', { masked: true });
+  const frame = encodeTextFrame('hello omniarm', { masked: true });
   const parser = new FrameParser({ requireMasked: true });
   const messages = parser.push(frame);
   assert.equal(messages.length, 1);
-  assert.deepEqual(messages[0], { type: 'text', data: 'hello omnipilot' });
+  assert.deepEqual(messages[0], { type: 'text', data: 'hello omniarm' });
 });
 
 test('encodes and parses 16-bit (126..65535) binary frame', () => {

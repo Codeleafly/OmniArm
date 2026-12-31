@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.omnipilot.app"
+    namespace = "dev.omniarm.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.omnipilot.app"
+        applicationId = "dev.omniarm.app"
         minSdk = 26
         targetSdk = 35
         // CI passes ANDROID_VERSION_CODE=${{ github.run_number }} so every update installs cleanly over older builds.

@@ -21,7 +21,7 @@ import {
 } from '../src/ws/frames.js';
 
 const execFileAsync = promisify(execFile);
-const CLI_BIN = fileURLToPath(new URL('../bin/omnipilot.js', import.meta.url));
+const CLI_BIN = fileURLToPath(new URL('../bin/omniarm.js', import.meta.url));
 
 /**
  * Minimal pure-Node RFC 6455 test client acting as an Android or Desktop companion agent.
@@ -158,8 +158,8 @@ async function connectMockClient(
   };
 }
 
-test('E2E daemon + multi-device pairing + --target routing + screenshot into ./screenshots_omniC/ + files + audio + stop', async (t) => {
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-e2e-'));
+test('E2E daemon + multi-device pairing + --target routing + screenshot into ./screenshots_omniArm/ + files + audio + stop', async (t) => {
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-e2e-'));
   const stateDir = path.join(workDir, '.state');
   const recordedAndroid = [];
   const recordedWindows = [];
@@ -340,7 +340,7 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
   const runCli = (args) =>
     execFileAsync(process.execPath, [CLI_BIN, ...args], {
       cwd: workDir,
-      env: { ...process.env, OMNIPILOT_HOME: stateDir },
+      env: { ...process.env, OMNIARM_HOME: stateDir },
     });
 
   // Single device connected: auto-selects without --target
@@ -348,8 +348,8 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
   const shotJson = JSON.parse(shotRun.stdout);
   assert.equal(shotJson.ok, true);
   assert.equal(shotJson.element_count, 1);
-  assert.ok(shotJson.screenshot_path.startsWith(path.join(workDir, 'screenshots_omniC')));
-  assert.ok(shotJson.ui_json_path.startsWith(path.join(workDir, 'screenshots_omniC')));
+  assert.ok(shotJson.screenshot_path.startsWith(path.join(workDir, 'screenshots_omniArm')));
+  assert.ok(shotJson.ui_json_path.startsWith(path.join(workDir, 'screenshots_omniArm')));
   assert.equal(Buffer.compare(await fs.readFile(shotJson.screenshot_path), fakePng), 0);
 
   // Issue second pairing URL via `pair` and connect a mock Windows desktop client simultaneously!
@@ -407,7 +407,7 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
   // Target Android specifically for mobile & gaming commands
   const uiAllRun = await runCli(['ui-tree', '--target', 'android', '--include-all', '--name', 'custom_ui', '--json']);
   const uiAllJson = JSON.parse(uiAllRun.stdout);
-  assert.ok(uiAllJson.ui_json_path.endsWith(path.join('screenshots_omniC', 'custom_ui.json')));
+  assert.ok(uiAllJson.ui_json_path.endsWith(path.join('screenshots_omniArm', 'custom_ui.json')));
 
   const pinchRun = await runCli(['pinch', '--target', 'android', '--x', '540', '--y', '1200', '--scale', '1.8', '--json']);
   assert.equal(JSON.parse(pinchRun.stdout).ok, true);
@@ -423,7 +423,7 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
 
   const audioRun = await runCli(['audio', '--target', 'android', '--duration', '2', '--json']);
   const audioJson = JSON.parse(audioRun.stdout);
-  assert.ok(audioJson.audio_path.startsWith(path.join(workDir, 'audio_omniC')));
+  assert.ok(audioJson.audio_path.startsWith(path.join(workDir, 'audio_omniArm')));
   assert.equal(Buffer.compare(await fs.readFile(audioJson.audio_path), fakeWavHeader), 0);
 
   const localUpload = path.join(workDir, 'sample.txt');
@@ -437,7 +437,7 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
   // Verify HTTP /health
   const healthRes = await fetch(`http://127.0.0.1:${daemon.wsAddress.port}/health`);
   const healthJson = await healthRes.json();
-  assert.equal(healthJson.service, 'omnipilot');
+  assert.equal(healthJson.service, 'omniarm');
   assert.equal(healthJson.deviceCount, 2);
 
   // Verify routing separation
@@ -452,7 +452,7 @@ test('E2E daemon + multi-device pairing + --target routing + screenshot into ./s
 });
 
 test('returns ERR_DAEMON_NOT_RUNNING and cleans stale daemon.json when PID is dead', async () => {
-  const staleState = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-stale-'));
+  const staleState = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-stale-'));
   try {
     const stateFile = path.join(staleState, 'daemon.json');
     await fs.writeFile(
@@ -469,7 +469,7 @@ test('returns ERR_DAEMON_NOT_RUNNING and cleans stale daemon.json when PID is de
 });
 
 test('fails pending commands immediately on abrupt disconnect without breaking other connected devices', async (t) => {
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-abrupt-'));
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-abrupt-'));
   const stateDir = path.join(workDir, '.state');
   t.after(async () => {
     await fs.rm(workDir, { recursive: true, force: true });
@@ -522,7 +522,7 @@ test('fails pending commands immediately on abrupt disconnect without breaking o
 });
 
 test('rejects inconsistent binary totalChunks and unwritable socket writes immediately', async (t) => {
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-chunks-'));
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-chunks-'));
   const stateDir = path.join(workDir, '.state');
   t.after(async () => {
     await fs.rm(workDir, { recursive: true, force: true });
@@ -569,7 +569,7 @@ test('rejects inconsistent binary totalChunks and unwritable socket writes immed
 });
 
 test('authenticates macos platform session and routes drag, type --human, pinch --human, and combo --repeat', async (t) => {
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-macos-e2e-'));
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-macos-e2e-'));
   const stateDir = path.join(workDir, '.state');
   t.after(async () => {
     await fs.rm(workDir, { recursive: true, force: true });
@@ -601,7 +601,7 @@ test('authenticates macos platform session and routes drag, type --human, pinch 
   const runCliCmd = async (args) => {
     const { stdout } = await execFileAsync(process.execPath, [CLI_BIN, ...args], {
       cwd: workDir,
-      env: { ...process.env, OMNIPILOT_HOME: stateDir },
+      env: { ...process.env, OMNIARM_HOME: stateDir },
     });
     return JSON.parse(stdout);
   };
@@ -628,7 +628,7 @@ test('authenticates macos platform session and routes drag, type --human, pinch 
 });
 
 test('authenticates browser platform session and routes screenshot, browser subcommands, and gated eval', async (t) => {
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omnipilot-browser-e2e-'));
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omniarm-browser-e2e-'));
   const stateDir = path.join(workDir, '.state');
   t.after(async () => {
     await fs.rm(workDir, { recursive: true, force: true });
@@ -767,7 +767,7 @@ test('authenticates browser platform session and routes screenshot, browser subc
   const runCliCmd = async (args) => {
     const { stdout } = await execFileAsync(process.execPath, [CLI_BIN, ...args], {
       cwd: workDir,
-      env: { ...process.env, OMNIPILOT_HOME: stateDir },
+      env: { ...process.env, OMNIARM_HOME: stateDir },
     });
     return JSON.parse(stdout);
   };
@@ -794,7 +794,7 @@ test('authenticates browser platform session and routes screenshot, browser subc
   await assert.rejects(
     () => execFileAsync(process.execPath, [CLI_BIN, 'browser', 'eval', '--target', 'browser', '--script', 'document.title', '--json'], {
       cwd: workDir,
-      env: { ...process.env, OMNIPILOT_HOME: stateDir },
+      env: { ...process.env, OMNIARM_HOME: stateDir },
     }),
     (err) => JSON.parse(err.stdout).error.code === ERROR_CODES.ERR_USER_DENIED,
   );

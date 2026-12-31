@@ -36,7 +36,7 @@ jobs:
         run: node --test cli/test/omniarm.test.js cli/test/protocol.test.js cli/test/auth.test.js cli/test/ws-frames.test.js
 
       - name: Smoke check CLI entrypoint
-        run: node cli/bin/omnipilot.js --help && node cli/bin/omnipilot.js --version
+        run: node cli/bin/omniarm.js --help && node cli/bin/omniarm.js --version
 
   android-check:
     runs-on: ubuntu-latest

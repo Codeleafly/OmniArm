@@ -16,14 +16,14 @@ import {
   sanitizeBaseName,
 } from './helpers.js';
 
-export const SCREENSHOT_HELP = `Usage: omnipilot screenshot [options]
+export const SCREENSHOT_HELP = `Usage: omniarm screenshot [options]
 
 Capture device screen PNG (or scaled JPEG / crop / frame series) and paired UI coordinate map.
 Default behavior (no new flags) produces the exact v1.0.0 full-resolution PNG + paired JSON.
 
 Options:
   --target <id|platform|name>                 Target device when multiple are connected
-  --out-dir <path>                            Output directory (default: ./screenshots_omniC)
+  --out-dir <path>                            Output directory (default: ./screenshots_omniArm)
   --name <prefix>                             Base filename without extension
   --no-ui                                     Skip UI hierarchy dump
   --method <auto|accessibility|projection|desktop|browser>  Capture backend (default: auto)
@@ -39,13 +39,13 @@ Options:
   -h, --help                                  Show this help message
 `;
 
-export const UI_TREE_HELP = `Usage: omnipilot ui-tree [options]
+export const UI_TREE_HELP = `Usage: omniarm ui-tree [options]
 
 Dump current UI element tree with exact bounds and center coordinates.
 
 Options:
   --target <id|platform|name>  Target device when multiple are connected
-  --out-dir <path>             Output directory (default: ./screenshots_omniC)
+  --out-dir <path>             Output directory (default: ./screenshots_omniArm)
   --name <prefix>              Base filename without extension
   --stdout                     Write full UI JSON directly to stdout
   --include-all                Include non-interactive layout container nodes
@@ -54,7 +54,7 @@ Options:
   -h, --help                   Show this help message
 `;
 
-export const AUDIO_HELP = `Usage: omnipilot audio [options]
+export const AUDIO_HELP = `Usage: omniarm audio [options]
 
 Record internal system playback audio or microphone clip as WAV.
 
@@ -62,7 +62,7 @@ Options:
   --target <id|platform|name>  Target device when multiple are connected
   --duration <1..60>           Recording duration in seconds (default: 5)
   --source <internal|mic>      Audio source (default: internal)
-  --out-dir <path>             Output directory (default: ./audio_omniC)
+  --out-dir <path>             Output directory (default: ./audio_omniArm)
   --name <prefix>              Base filename without extension
   --timeout <ms>               Command timeout in ms
   --json                       Print machine-readable JSON output

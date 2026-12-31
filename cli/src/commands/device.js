@@ -23,7 +23,7 @@ export async function runLaunchCommand(args) {
     'action-id': { type: 'string' },
   });
   if (values.help) {
-    process.stdout.write('Usage: omnipilot launch (--package <pkg> | --component <pkg/activity> | --app <name_or_path>) [--args \'["..."]\'] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--target <dev>] [--json]\n');
+    process.stdout.write('Usage: omniarm launch (--package <pkg> | --component <pkg/activity> | --app <name_or_path>) [--args \'["..."]\'] [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--target <dev>] [--json]\n');
     return;
   }
   if (!values.package && !values.component && !values.app) {
@@ -97,7 +97,7 @@ export async function runOpenUrlCommand(args) {
     'action-id': { type: 'string' },
   });
   if (values.help) {
-    process.stdout.write('Usage: omnipilot open-url --url "<https://...>" [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--target <dev>] [--json]\n');
+    process.stdout.write('Usage: omniarm open-url --url "<https://...>" [--observe] [--observe-diff] [--settle-ms <ms>] [--speed fast|normal|human] [--action-id <id>] [--target <dev>] [--json]\n');
     return;
   }
   if (!values.url) {
@@ -165,7 +165,7 @@ export async function runClipboardCommand(args) {
     true,
   );
   if (values.help) {
-    process.stdout.write('Usage: omnipilot clipboard <get|set> [--text "..."] [--target <dev>] [--json]\n');
+    process.stdout.write('Usage: omniarm clipboard <get|set> [--text "..."] [--target <dev>] [--json]\n');
     return;
   }
 
@@ -197,7 +197,7 @@ export async function runClipboardCommand(args) {
 export async function runDeviceInfoCommand(args) {
   const { values } = parseCommandArgs(args, {});
   if (values.help) {
-    process.stdout.write('Usage: omnipilot device-info [--target <dev>] [--json]\n');
+    process.stdout.write('Usage: omniarm device-info [--target <dev>] [--json]\n');
     return;
   }
 
@@ -227,7 +227,7 @@ export async function runDeviceInfoCommand(args) {
 export async function runWindowsCommand(args) {
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     process.stdout.write(
-      `Usage: omnipilot windows <list|focus> [options]\n\nSubcommands:\n  list    List open desktop windows\n  focus   Focus window by --id, --title, or --pid\n`,
+      `Usage: omniarm windows <list|focus> [options]\n\nSubcommands:\n  list    List open desktop windows\n  focus   Focus window by --id, --title, or --pid\n`,
     );
     return;
   }
@@ -236,7 +236,7 @@ export async function runWindowsCommand(args) {
   if (sub === 'list') {
     const { values } = parseCommandArgs(rest, {});
     if (values.help) {
-      process.stdout.write('Usage: omnipilot windows list [--target <dev>] [--json]\n');
+      process.stdout.write('Usage: omniarm windows list [--target <dev>] [--json]\n');
       return;
     }
     const res = await dispatchDeviceCommand({
@@ -261,7 +261,7 @@ export async function runWindowsCommand(args) {
       pid: { type: 'string' },
     });
     if (values.help) {
-      process.stdout.write('Usage: omnipilot windows focus (--id <hwnd> | --title "<substr>" | --pid <int>) [--target <dev>] [--json]\n');
+      process.stdout.write('Usage: omniarm windows focus (--id <hwnd> | --title "<substr>" | --pid <int>) [--target <dev>] [--json]\n');
       return;
     }
     const pid = parseIntOpt(values.pid, 'pid', { min: 1, max: 2_147_483_647 });
@@ -291,7 +291,7 @@ export async function runWindowsCommand(args) {
   throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Unknown windows subcommand "${sub}". Use list or focus.`);
 }
 
-const BROWSER_HELP = `Usage: omnipilot browser <tabs|new-tab|close-tab|back|forward|reload|eval> [options]
+const BROWSER_HELP = `Usage: omniarm browser <tabs|new-tab|close-tab|back|forward|reload|eval> [options]
 
 Subcommands:
   tabs       List open browser tabs across windows
@@ -305,19 +305,19 @@ Subcommands:
 
 const BROWSER_TAB_ACTIONS = {
   'close-tab': {
-    usage: 'Usage: omnipilot browser close-tab [--tab-id <int>] [--target <dev>] [--json]\n',
+    usage: 'Usage: omniarm browser close-tab [--tab-id <int>] [--target <dev>] [--json]\n',
     formatLine: (data, tabId) => `Closed tab [${data.closedTabId ?? tabId ?? 'active'}]`,
   },
   back: {
-    usage: 'Usage: omnipilot browser back [--tab-id <int>] [--target <dev>] [--json]\n',
+    usage: 'Usage: omniarm browser back [--tab-id <int>] [--target <dev>] [--json]\n',
     formatLine: (data, tabId) => `Navigated back in tab [${data.tabId ?? tabId ?? 'active'}]`,
   },
   forward: {
-    usage: 'Usage: omnipilot browser forward [--tab-id <int>] [--target <dev>] [--json]\n',
+    usage: 'Usage: omniarm browser forward [--tab-id <int>] [--target <dev>] [--json]\n',
     formatLine: (data, tabId) => `Navigated forward in tab [${data.tabId ?? tabId ?? 'active'}]`,
   },
   reload: {
-    usage: 'Usage: omnipilot browser reload [--tab-id <int>] [--target <dev>] [--json]\n',
+    usage: 'Usage: omniarm browser reload [--tab-id <int>] [--target <dev>] [--json]\n',
     formatLine: (data, tabId) => `Reloaded tab [${data.tabId ?? tabId ?? 'active'}]`,
   },
 };
@@ -333,7 +333,7 @@ export async function runBrowserCommand(args) {
   if (sub === 'tabs') {
     const { values } = parseCommandArgs(rest, {});
     if (values.help) {
-      process.stdout.write('Usage: omnipilot browser tabs [--target <dev>] [--json]\n');
+      process.stdout.write('Usage: omniarm browser tabs [--target <dev>] [--json]\n');
       return;
     }
     const res = await dispatchDeviceCommand({
@@ -358,7 +358,7 @@ export async function runBrowserCommand(args) {
       url: { type: 'string' },
     });
     if (values.help) {
-      process.stdout.write('Usage: omnipilot browser new-tab [--url "<url>"] [--target <dev>] [--json]\n');
+      process.stdout.write('Usage: omniarm browser new-tab [--url "<url>"] [--target <dev>] [--json]\n');
       return;
     }
     const params = {
@@ -413,7 +413,7 @@ export async function runBrowserCommand(args) {
       'tab-id': { type: 'string' },
     });
     if (values.help) {
-      process.stdout.write('Usage: omnipilot browser eval --script "<js>" [--tab-id <int>] [--target <dev>] [--json]\n');
+      process.stdout.write('Usage: omniarm browser eval --script "<js>" [--tab-id <int>] [--target <dev>] [--json]\n');
       return;
     }
     if (values.script === undefined || values.script.trim().length === 0) {
@@ -456,7 +456,7 @@ export async function runShellCommand(args) {
     shell: { type: 'string' },
   });
   if (values.help) {
-    process.stdout.write('Usage: omnipilot shell --cmd "<command>" [--cwd "<dir>"] [--shell <name>] [--target <dev>] [--timeout 30000] [--json]\n');
+    process.stdout.write('Usage: omniarm shell --cmd "<command>" [--cwd "<dir>"] [--shell <name>] [--target <dev>] [--timeout 30000] [--json]\n');
     return;
   }
   if (!values.cmd) {
@@ -493,7 +493,7 @@ export async function runShellCommand(args) {
 export async function runDevicesCommand(args) {
   const { values } = parseCommandArgs(args, {});
   if (values.help) {
-    process.stdout.write('Usage: omnipilot devices [--json]\n');
+    process.stdout.write('Usage: omniarm devices [--json]\n');
     return;
   }
 
@@ -519,7 +519,7 @@ export async function runDevicesCommand(args) {
 export async function runPairCommand(args) {
   const { values } = parseCommandArgs(args, {});
   if (values.help) {
-    process.stdout.write('Usage: omnipilot pair [--json]\n\nGenerate a new single-use pairing code and connect URL for another device.\n');
+    process.stdout.write('Usage: omniarm pair [--json]\n\nGenerate a new single-use pairing code and connect URL for another device.\n');
     return;
   }
 
@@ -545,7 +545,7 @@ export async function runPairCommand(args) {
 export async function runStatusCommand(args) {
   const { values } = parseCommandArgs(args, {});
   if (values.help) {
-    process.stdout.write('Usage: omnipilot status [--json]\n');
+    process.stdout.write('Usage: omniarm status [--json]\n');
     return;
   }
 
@@ -577,7 +577,7 @@ export async function runStatusCommand(args) {
 export async function runStopCommand(args) {
   const { values } = parseCommandArgs(args, {});
   if (values.help) {
-    process.stdout.write('Usage: omnipilot stop [--json]\n');
+    process.stdout.write('Usage: omniarm stop [--json]\n');
     return;
   }
 
@@ -593,6 +593,6 @@ export async function runStopCommand(args) {
   printResult({
     json: values.json,
     data: res.data,
-    lines: [`Stopped OmniPilot daemon (PID ${res.data?.pid}).`],
+    lines: [`Stopped OmniArm daemon (PID ${res.data?.pid}).`],
   });
 }

@@ -68,7 +68,7 @@ const JSONRPC_ERRORS = Object.freeze({
 const MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024;
 
 const SERVER_INSTRUCTIONS = [
-  'OmniPilot controls paired Android, Windows, Linux, macOS, and Chromium browser targets via local IPC.',
+  'OmniArm controls paired Android, Windows, Linux, macOS, and Chromium browser targets via local IPC.',
   'Prefer fast text observation (omni_observe) over screenshots unless UI tree is empty, visual/canvas/game, or final proof is needed.',
   'Mutating tools default to returnObserve=true so one call acts AND returns updated state (pass observeDiff=true to save tokens, or returnObserve=false when batching).',
   'Use omni_workflow for multi-step sequences or saved parameterized macros, and omni_wait_for instead of sleep/screenshot polling.',
@@ -129,7 +129,7 @@ export const MCP_TOOLS = Object.freeze([
   {
     name: 'omni_status',
     title: 'Daemon Status',
-    description: 'Show running OmniPilot daemon status, WebSocket bind info, connected devices, and latency.',
+    description: 'Show running OmniArm daemon status, WebSocket bind info, connected devices, and latency.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -390,7 +390,7 @@ export const MCP_TOOLS = Object.freeze([
       properties: {
         target: TARGET_PROP,
         steps: { type: 'array', description: 'Inline workflow step array.', items: { type: 'object' } },
-        macro: { type: 'string', description: 'Name of a saved macro in ~/.omnipilot/macros/ to run.' },
+        macro: { type: 'string', description: 'Name of a saved macro in ~/.omniarm/macros/ to run.' },
         saveAs: { type: 'string', description: 'Save provided steps as a reusable macro (does not execute).' },
         description: { type: 'string', description: 'Optional description when saving a macro.' },
         listMacros: { type: 'boolean', description: 'List all saved macros.' },
@@ -481,7 +481,7 @@ export const MCP_TOOLS = Object.freeze([
         frames: { type: 'integer', minimum: 1, maximum: 12 },
         intervalMs: { type: 'integer', minimum: 50, maximum: 5000 },
         contactSheet: { type: 'boolean' },
-        outDir: { type: 'string', description: 'Output directory (default: ./screenshots_omniC).' },
+        outDir: { type: 'string', description: 'Output directory (default: ./screenshots_omniArm).' },
         name: { type: 'string', description: 'Optional base filename without extension.' },
         timeoutMs: { type: 'integer', minimum: 100, maximum: 120000 },
       },
@@ -613,7 +613,7 @@ export const MCP_TOOLS = Object.freeze([
         target: TARGET_PROP,
         action: { type: 'string', enum: ['run', 'lint', 'save', 'list', 'show', 'delete', 'export', 'import'], description: 'Action (default: run).' },
         source: { type: 'string', description: 'Inline OmniScript source code.' },
-        name: { type: 'string', description: 'Saved script name (~/.omnipilot/scripts/<name>.omni).' },
+        name: { type: 'string', description: 'Saved script name (~/.omniarm/scripts/<name>.omni).' },
         vars: { type: 'object', description: 'Template variables for {{key}} / {{key=default}}.' },
         filePath: { type: 'string', description: 'Local file path for export/import.' },
         profile: { type: 'boolean', description: 'Include per-step timing profiler and slowest-step bottleneck.' },
@@ -796,7 +796,7 @@ function formatErrorGuidance(code) {
     case ERROR_CODES.ERR_AMBIGUOUS_TARGET:
       return 'Multiple targets/elements matched. Disambiguate with target deviceId or selector nth/ref from candidates.';
     case ERROR_CODES.ERR_DAEMON_NOT_RUNNING:
-      return 'Start the OmniPilot daemon first: omnipilot serve --daemon --idle-timeout 3600';
+      return 'Start the OmniArm daemon first: omniarm serve --daemon --idle-timeout 3600';
     default:
       return '';
   }
@@ -918,8 +918,8 @@ function normalizeSelector(raw) {
 
 function createMcpContext({
   ipcSend = sendIpcCommand,
-  defaultTarget = process.env.OMNIPILOT_TARGET || undefined,
-  defaultOutDir = process.env.OMNIPILOT_OUT_DIR || DEFAULT_SCREENSHOT_DIR,
+  defaultTarget = process.env.OmniArm_TARGET || undefined,
+  defaultOutDir = process.env.OmniArm_OUT_DIR || DEFAULT_SCREENSHOT_DIR,
   stateDir = getStateDir(),
 } = {}) {
   const resolveTarget = (t) => (typeof t === 'string' && t.trim().length > 0 ? t.trim() : defaultTarget);
@@ -2280,7 +2280,7 @@ export function createMcpMessageHandler(options = {}) {
                 tools: {},
               },
               serverInfo: {
-                name: 'omnipilot-mcp',
+                name: 'omniarm-mcp',
                 version: VERSION,
               },
               instructions: SERVER_INSTRUCTIONS,
@@ -2393,7 +2393,7 @@ export function startMcpStdioServer({
         const response = await handler.handleMessage(parsed);
         if (response) writeResponse(response);
       } catch (err) {
-        stderr.write(`[omnipilot-mcp] unhandled error: ${err?.message || err}\n`);
+        stderr.write(`[omniarm-mcp] unhandled error: ${err?.message || err}\n`);
       } finally {
         activeCount -= 1;
       }
@@ -2410,7 +2410,7 @@ export function startMcpStdioServer({
   const onData = (chunk) => {
     buffer += chunk;
     if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIO_LINE_BYTES) {
-      stderr.write('[omnipilot-mcp] stdio line exceeded max limit; dropping buffer.\n');
+      stderr.write('[omniarm-mcp] stdio line exceeded max limit; dropping buffer.\n');
       buffer = '';
       writeResponse({
         jsonrpc: '2.0',
@@ -2442,7 +2442,7 @@ export function startMcpStdioServer({
   input.on('data', onData);
   input.once('end', onEnd);
   input.once('error', (err) => {
-    stderr.write(`[omnipilot-mcp] stdin error: ${err?.message || err}\n`);
+    stderr.write(`[omniarm-mcp] stdin error: ${err?.message || err}\n`);
     onEnd();
   });
 

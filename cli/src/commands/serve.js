@@ -16,15 +16,15 @@ import { ERROR_CODES, ProtocolError } from '../protocol/schema.js';
 import { PilotWsServer } from '../ws/server.js';
 import { buildSmartConnectUrl, parseCommandArgs, parseIntOpt } from './helpers.js';
 
-export const SERVE_HELP = `Usage: omnipilot serve [options]
+export const SERVE_HELP = `Usage: omniarm serve [options]
 
-Start the OmniPilot WebSocket & local IPC multi-device daemon.
+Start the OmniArm WebSocket & local IPC multi-device daemon.
 
 Options:
   --host <ip>            Bind host (default: 127.0.0.1)
   --port <num>           WebSocket listen port (default: 8765)
   --public-url <url>     Public ws:// or wss:// URL printed with pairing code
-  --out-dir <path>       Capture directory recorded in daemon state (default: ./screenshots_omniC)
+  --out-dir <path>       Capture directory recorded in daemon state (default: ./screenshots_omniArm)
   --daemon               Run server detached in background
   --idle-timeout <sec>   Auto-shutdown after N idle seconds (0 = disabled)
   --json                 Output startup info as JSON (best with --daemon)
@@ -133,7 +133,7 @@ export async function startDaemonInstance({
 }
 
 async function spawnDetachedDaemon(rawArgs, { stateDir, json }) {
-  const binPath = fileURLToPath(new URL('../../bin/omnipilot.js', import.meta.url));
+  const binPath = fileURLToPath(new URL('../../bin/omniarm.js', import.meta.url));
   const valueFlags = new Set(['--host', '--port', '--public-url', '--out-dir', '--idle-timeout', '--timeout', '--target']);
   const filteredArgs = [];
   for (let i = 0; i < rawArgs.length; i++) {
@@ -152,7 +152,7 @@ async function spawnDetachedDaemon(rawArgs, { stateDir, json }) {
   const child = spawn(process.execPath, [binPath, 'serve', ...filteredArgs], {
     detached: true,
     stdio: ['ignore', logFd, logFd],
-    env: { ...process.env, OMNIPILOT_DAEMON_CHILD: '1' },
+    env: { ...process.env, OmniArm_DAEMON_CHILD: '1' },
   });
   let earlyExit = null;
   const onEarlyExit = (code, signal) => {
@@ -201,7 +201,7 @@ async function spawnDetachedDaemon(rawArgs, { stateDir, json }) {
       }, null, 2)}\n`,
     );
   } else {
-    process.stdout.write(`OmniPilot daemon started (PID ${state.pid})\n`);
+    process.stdout.write(`OmniArm daemon started (PID ${state.pid})\n`);
     process.stdout.write(`Connect URL: ${state.publicUrl}\n`);
     process.stdout.write(`Log file:    ${logPath}\n`);
   }
@@ -237,7 +237,7 @@ export async function runServeCommand(args) {
   }
 
   const stateDir = getStateDir();
-  if (values.daemon && process.env.OMNIPILOT_DAEMON_CHILD !== '1') {
+  if (values.daemon && process.env.OmniArm_DAEMON_CHILD !== '1') {
     await spawnDetachedDaemon(args, { stateDir, json: values.json });
     return;
   }
@@ -263,11 +263,11 @@ export async function runServeCommand(args) {
       }, null, 2)}\n`,
     );
   } else {
-    process.stdout.write(`OmniPilot WebSocket server listening on ${instance.wsAddress.address}:${instance.wsAddress.port}\n`);
-    process.stdout.write(`Connect URL (paste into OmniPilot Android/Desktop/Browser agent):\n`);
+    process.stdout.write(`OmniArm WebSocket server listening on ${instance.wsAddress.address}:${instance.wsAddress.port}\n`);
+    process.stdout.write(`Connect URL (paste into OmniArm Android/Desktop/Browser agent):\n`);
     process.stdout.write(`  ${instance.smartUrl}\n`);
-    process.stdout.write(`Run "omnipilot pair" to issue additional single-use device pairing URLs.\n`);
-    process.stdout.write(`Press Ctrl+C or run "omnipilot stop" to shut down.\n`);
+    process.stdout.write(`Run "omniarm pair" to issue additional single-use device pairing URLs.\n`);
+    process.stdout.write(`Press Ctrl+C or run "omniarm stop" to shut down.\n`);
   }
 
   instance.wsServer.on('device_connected', (dev) => {
