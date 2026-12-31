@@ -13,14 +13,16 @@ All notable changes to **OmniArm** are documented in this file.
   - Optional HMAC-SHA256 discovery beacon tag in `cli/src/discovery/udp-beacon.js`.
 - **Specialized Android App (`dev.omniarm.app`, `v0.0.1-alpha`):**
   - Direct ESP32 HTTP (`POST` mutations, `HttpUrl.Builder`, `HTTP 409` error surfacing), **`50ms` coroutine slider debounce** + request coalescing, **response-driven UI state**, lifecycle-safe OkHttp callbacks, edge-to-edge `systemBarsPadding().imePadding()`, persisted `esp32Url` + opt-in **Allow Local LAN HTTP** toggle (with OS `network_security_config` notice), narrow-screen `360dp`-safe buttons.
-  - External **`CAMERA`** permission + native Camera2 **`TorchController`** synced with Quick Settings via `TorchCallback`. (CameraX live snapshot capture & `PilotWsClient` streaming are Stage D scaffolds.)
-- **CLI, Protocol & Virtual Arm Simulator (`cli/` — `omniarm`, `omnia`, `omniarm-mcp`):**
-  - Pure Node.js ESM (`0` runtime deps), `arm.*` + `camera.*` (`camera.torch`) protocol schemas with prototype-pollution guards, robotics/ESP32 package keywords.
-  - `cli/src/sim/virtual-arm.js` for zero-hardware testing on Termux.
+  - External **`CAMERA`** permission, **real `PilotForegroundService` + `PilotWsClient` WebSocket client** (auto-reconnect, Android 14/15 FGS compliant, R8 ProGuard hardened), **zero-dep `Camera2` JPEG snapshot capture (`CameraSnapshotController` / `camera.snapshot`)**, and live **`TorchController.torchState`** flashlight sync via `TorchCallback` (`camera.torch`).
+- **CLI, Protocol, MCP & Virtual Arm Simulator (`cli/` — `omniarm`, `omnia`, `omniarm-mcp`):**
+  - Pure Node.js ESM (`0` runtime deps), **71 verified features** (`omniarm features`), `arm.*` + `camera.*` (`camera.torch`, `camera.snapshot`, `camera.status`) protocol schemas with prototype-pollution guards, robotics/ESP32 package keywords.
+  - **`2026-07-28` MCP Spec Server (`cli/src/mcp/server.js`):** Zero-dep pure Node.js ESM with `server/discover`, `-32022` version validation, **`39` tools**, **`4` resources**, **`3` prompts**, `logging/setLevel`, and strict `rejectUnknownKeys` validation.
+  - Pure robotics & camera **OmniArmScript DSL** (`cli/src/engine/omniscript.js`), `omniarm sim`/`torch`/`snap`/`arm`/`observe-arm`/`features`, and `cli/src/sim/virtual-arm.js` for zero-hardware testing on Termux.
 - **Cloud CI & Release Pipelines (`.github/workflows/`):**
   - `ci.yml` (`cli-test` + `android-check`), `build_esp32.yml` (compiles `04_omniarm_controller` with `PartitionScheme=default` + `trim-merged-bin.mjs`), and `release.yml`.
 
 ### Removed
+- Legacy UI-automation `cli/src/engine/draw.js` / `omni_draw` engine (OmniArmScript is strictly robotics + camera/torch).
 - Redundant standalone `01_center90`, `02_smooth_motion`, and `03_demo_sequences` sketches (consolidated into `04_omniarm_controller`).
 - Legacy OS DTOs, unused error codes, `includeNonInteractiveNodes`, and `Pilot*` theme symbol names.
 - Browser extension, Go desktop agent, Android Accessibility/IME/MediaProjection/file-manager modules, and legacy OS-automation docs/skills.

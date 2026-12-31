@@ -11,17 +11,20 @@ const CLAW_ANGLES = Object.freeze({ open: 40, close: 120 });
 
 export const ESP32_CAPABILITIES = Object.freeze([
   'arm.status',
+  'arm.pinmap',
   'arm.move',
   'arm.home',
   'arm.center_seq',
   'arm.sweep_test',
   'arm.wave',
+  'arm.demo',
   'arm.grip',
   'arm.pose',
   'arm.interrupt',
   'arm.estop',
   'arm.stop',
   'arm.led',
+  'arm.speed',
   'arm.calibrate',
 ]);
 

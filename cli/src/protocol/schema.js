@@ -10,6 +10,7 @@ export const ERROR_CODES = Object.freeze({
   ERR_MEDIA_PROJECTION_REQUIRED: 'ERR_MEDIA_PROJECTION_REQUIRED',
   ERR_AUDIO_BLOCKED_BY_APP: 'ERR_AUDIO_BLOCKED_BY_APP',
   ERR_STORAGE_PERMISSION: 'ERR_STORAGE_PERMISSION',
+  ERR_CAMERA_PERMISSION: 'ERR_CAMERA_PERMISSION',
   ERR_INVALID_PAYLOAD: 'ERR_INVALID_PAYLOAD',
   ERR_UNKNOWN_COMMAND: 'ERR_UNKNOWN_COMMAND',
   ERR_UNSUPPORTED: 'ERR_UNSUPPORTED',
@@ -48,7 +49,6 @@ export const DEVICE_COMMANDS = new Set([
   'two_finger_swipe',
   'rotate',
   'combo',
-  'draw',
   'region_hash',
   'fill_form',
   'highlight',
@@ -73,23 +73,27 @@ export const DEVICE_COMMANDS = new Set([
   'screen_keep_awake',
   // OmniArm 4-DOF robotic arm & external camera commands
   'arm.status',
+  'arm.pinmap',
   'arm.move',
   'arm.home',
   'arm.grip',
   'arm.pose',
   'arm.sequence',
-  'arm.draw',
   'arm.calibrate',
   'arm.center_seq',
   'arm.sweep_test',
   'arm.wave',
+  'arm.demo',
   'arm.stop',
   'arm.interrupt',
   'arm.estop',
   'arm.led',
+  'arm.speed',
   'camera.snapshot',
   'camera.stream_frame',
   'camera.torch',
+  'camera.torch_status',
+  'camera.status',
 ]);
 
 export const MODIFIER_KEYS = new Set([
@@ -243,7 +247,6 @@ export const WORKFLOW_STEP_TYPES = new Set([
   'wait_ms',
   'wait_stable',
   'burst_tap',
-  'draw',
   'region_hash',
   'highlight',
   'if_visible',
@@ -1009,11 +1012,6 @@ export function validateCommandParams(command, params = {}) {
             assertInt(step.y, `${prefix}y`, 0, 100_000);
             assertInt(step.count, `${prefix}count`, 1, MAX_COMBO_STEPS);
             break;
-          case 'draw':
-            if ((!Array.isArray(step.ops) || step.ops.length === 0) && (!Array.isArray(step.strokes) || step.strokes.length === 0)) {
-              throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `${prefix}draw requires non-empty "ops" or "strokes" array.`);
-            }
-            break;
           case 'region_hash':
             assertInt(step.x, `${prefix}x`, 0, 100_000);
             assertInt(step.y, `${prefix}y`, 0, 100_000);
@@ -1429,18 +1427,6 @@ export function validateCommandParams(command, params = {}) {
     }
     case 'device_info':
       break;
-    case 'draw': {
-      const hasOps = Array.isArray(params.ops) && params.ops.length > 0;
-      const hasStrokes = Array.isArray(params.strokes) && params.strokes.length > 0;
-      if (!hasOps && !hasStrokes) {
-        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'draw requires non-empty "ops" or "strokes" array.');
-      }
-      if (params.batchSize !== undefined) assertInt(params.batchSize, 'batchSize', 1, 10);
-      if (params.gapMs !== undefined) assertInt(params.gapMs, 'gapMs', 0, 500);
-      if (params.width !== undefined) assertInt(params.width, 'width', 1, 100_000);
-      if (params.height !== undefined) assertInt(params.height, 'height', 1, 100_000);
-      break;
-    }
     case 'region_hash': {
       assertInt(params.x, 'x', 0, 100_000);
       assertInt(params.y, 'y', 0, 100_000);
@@ -1480,10 +1466,12 @@ export function validateCommandParams(command, params = {}) {
       break;
     }
     case 'arm.status':
+    case 'arm.pinmap':
     case 'arm.home':
     case 'arm.center_seq':
     case 'arm.sweep_test':
     case 'arm.wave':
+    case 'arm.demo':
     case 'arm.stop':
       assertOptionalBoolean(params.interrupt, 'interrupt');
       break;
@@ -1603,16 +1591,15 @@ export function validateCommandParams(command, params = {}) {
       }
       break;
     }
-    case 'arm.draw': {
-      if (!Array.isArray(params.paths) || params.paths.length === 0 || params.paths.length > 64) {
-        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.draw requires "paths" array of 1..64 points/strokes.');
-      }
-      assertOptionalBoolean(params.interrupt, 'interrupt');
-      break;
-    }
     case 'arm.led': {
       if (typeof params.on !== 'boolean') {
         throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.led requires boolean "on".');
+      }
+      break;
+    }
+    case 'arm.speed': {
+      if (params.level !== 'slow' && params.level !== 'normal' && params.level !== 'fast') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.speed "level" must be "slow", "normal", or "fast".');
       }
       break;
     }
@@ -1622,6 +1609,9 @@ export function validateCommandParams(command, params = {}) {
       }
       break;
     }
+    case 'camera.torch_status':
+    case 'camera.status':
+      break;
     case 'camera.snapshot':
     case 'camera.stream_frame': {
       if (params.maxWidth !== undefined) assertInt(params.maxWidth, 'maxWidth', 160, 4096);
@@ -1629,6 +1619,7 @@ export function validateCommandParams(command, params = {}) {
       if (params.camera !== undefined && params.camera !== 'back' && params.camera !== 'front') {
         throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'camera must be "back" or "front".');
       }
+      assertOptionalBoolean(params.torch, 'torch');
       break;
     }
   }

@@ -12,8 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import dev.omniarm.app.camera.CameraSnapshotController
 import dev.omniarm.app.camera.TorchController
 import dev.omniarm.app.network.DiscoveryClient
+import dev.omniarm.app.security.SafetyGate
+import dev.omniarm.app.service.PilotForegroundService
 import dev.omniarm.app.ui.ArmUiState
 import dev.omniarm.app.ui.OmniArmHomeScreen
 import dev.omniarm.app.ui.OmniArmTheme
@@ -21,11 +24,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -39,6 +43,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PREFS_NAME = "omniarm_prefs"
         private const val KEY_ESP32_URL = "esp32_url"
+        private const val KEY_CLI_URL = "cli_ws_base_url"
         private const val KEY_ALLOW_LAN_HTTP = "allow_lan_http"
         private const val DEFAULT_ESP32_URL = "http://192.168.4.1"
         private const val SLIDER_DEBOUNCE_MS = 50L
@@ -46,11 +51,13 @@ class MainActivity : ComponentActivity() {
 
     private var uiState by mutableStateOf(ArmUiState())
     private lateinit var torchController: TorchController
+    private lateinit var snapshotController: CameraSnapshotController
 
     // Debounce + cancel/coalesce slider requests so smooth dragging never floods ESP32 WebServer(80).
     private val sliderJobs = mutableMapOf<String, Job>()
     private val sliderSeq = mutableMapOf<String, Long>()
     private var activeMoveCall: Call? = null
+    private var testPhotoJob: Job? = null
     private val draggingJoints = mutableSetOf<String>()
 
     private val httpClient = OkHttpClient.Builder()
@@ -72,22 +79,50 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Restore non-sensitive connection preferences (raw X-OmniArm-Token is kept in memory only).
+        // Restore non-sensitive connection preferences (pairing code & X-OmniArm-Token stay in memory only).
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedUrl = prefs.getString(KEY_ESP32_URL, DEFAULT_ESP32_URL) ?: DEFAULT_ESP32_URL
+        val savedEspUrl = prefs.getString(KEY_ESP32_URL, DEFAULT_ESP32_URL) ?: DEFAULT_ESP32_URL
+        val savedCliUrl = prefs.getString(KEY_CLI_URL, "") ?: ""
         val savedAllowLan = prefs.getBoolean(KEY_ALLOW_LAN_HTTP, false)
         uiState = uiState.copy(
-            esp32Url = savedUrl,
+            esp32Url = savedEspUrl,
+            cliServerUrl = savedCliUrl,
             allowLanHttp = savedAllowLan,
         )
+        PilotForegroundService.updateEsp32RelayConfig(savedEspUrl, "", savedAllowLan)
 
         torchController = TorchController(this)
-        torchController.registerTorchCallback { enabled ->
-            if (!isFinishing && !isDestroyed) {
+        torchController.registerTorchCallback()
+        snapshotController = CameraSnapshotController(this, torchController)
+        refreshCameraPermission()
+
+        // Keep Android UI live-synced with remote CLI torch, WS connection, snapshot, and pause state.
+        lifecycleScope.launch {
+            TorchController.torchState.collect { enabled ->
                 uiState = uiState.copy(torchOn = enabled)
             }
         }
-        refreshCameraPermission()
+        lifecycleScope.launch {
+            PilotForegroundService.connectionStatus.collect { conn ->
+                uiState = uiState.copy(
+                    cliConnectionState = conn.state,
+                    cliLatencyMs = conn.latencyMs,
+                    cliError = conn.errorMessage,
+                )
+            }
+        }
+        lifecycleScope.launch {
+            PilotForegroundService.lastSnapshotInfo.collect { info ->
+                if (info != null) {
+                    uiState = uiState.copy(lastPhotoInfo = info)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            SafetyGate.isPaused.collect { paused ->
+                uiState = uiState.copy(cliPaused = paused)
+            }
+        }
 
         setContent {
             OmniArmTheme {
@@ -97,20 +132,53 @@ class MainActivity : ComponentActivity() {
                         val cleaned = raw.trim()
                         uiState = uiState.copy(esp32Url = cleaned)
                         prefs.edit().putString(KEY_ESP32_URL, cleaned).apply()
+                        PilotForegroundService.updateEsp32RelayConfig(cleaned, uiState.apiToken, uiState.allowLanHttp)
                     },
                     onTokenChange = { tok ->
                         uiState = uiState.copy(apiToken = tok)
+                        PilotForegroundService.updateEsp32RelayConfig(uiState.esp32Url, tok, uiState.allowLanHttp)
                     },
                     onAllowLanHttpChange = { enabled ->
                         uiState = uiState.copy(
                             allowLanHttp = enabled,
                             statusText = if (enabled) {
-                                "Local LAN HTTP opt-in enabled (OS network_security_config still applies)"
+                                "Local LAN HTTP/ws:// opt-in enabled"
                             } else {
-                                "Restricted to http://192.168.4.1, localhost, or https://"
+                                "Restricted to 192.168.4.1, localhost, or https:///wss://"
                             },
                         )
                         prefs.edit().putBoolean(KEY_ALLOW_LAN_HTTP, enabled).apply()
+                        PilotForegroundService.updateEsp32RelayConfig(uiState.esp32Url, uiState.apiToken, enabled)
+                    },
+                    onCliUrlChange = { raw ->
+                        val cleaned = raw.trim()
+                        uiState = uiState.copy(cliServerUrl = cleaned, cliError = null)
+                        // Persist host URL without secret ?code= query parameter.
+                        val hostOnly = stripPairingCode(cleaned)
+                        prefs.edit().putString(KEY_CLI_URL, hostOnly).apply()
+                    },
+                    onConnectCli = {
+                        val url = uiState.cliServerUrl.trim()
+                        if (url.isBlank()) {
+                            uiState = uiState.copy(cliError = "Paste ws://IP:8765?code=... from 'omniarm serve'")
+                        } else {
+                            PilotForegroundService.updateEsp32RelayConfig(
+                                uiState.esp32Url,
+                                uiState.apiToken,
+                                uiState.allowLanHttp,
+                            )
+                            PilotForegroundService.startAndConnect(
+                                context = this,
+                                smartUrl = url,
+                                allowInsecureWs = uiState.allowLanHttp,
+                            )
+                        }
+                    },
+                    onDisconnectCli = {
+                        PilotForegroundService.disconnect(this)
+                    },
+                    onTogglePauseCli = {
+                        SafetyGate.togglePaused()
                     },
                     onJointChange = { joint, value ->
                         val v = value.toInt()
@@ -159,6 +227,25 @@ class MainActivity : ComponentActivity() {
                                     statusText = "Flashlight error: ${err.message ?: "unavailable"}",
                                 )
                             }
+                    },
+                    onTestPhoto = {
+                        if (testPhotoJob?.isActive != true) {
+                            uiState = uiState.copy(lastPhotoInfo = "Capturing JPEG via Camera2...")
+                            testPhotoJob = lifecycleScope.launch {
+                                snapshotController.captureSnapshot(camera = "back", maxWidth = 1280, quality = 80)
+                                    .onSuccess { snap ->
+                                        uiState = uiState.copy(
+                                            lastPhotoInfo = "${snap.width}x${snap.height} (${snap.jpegBytes.size} B, ${snap.camera})",
+                                            statusText = "Camera2 test photo OK (${snap.jpegBytes.size} bytes)",
+                                        )
+                                    }
+                                    .onFailure { err ->
+                                        uiState = uiState.copy(
+                                            lastPhotoInfo = "Error: ${err.message ?: "failed"}",
+                                        )
+                                    }
+                            }
+                        }
                     },
                     onToggleLed = {
                         val next = !uiState.ledOn
@@ -214,18 +301,19 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onDiscoverCli = {
-                        uiState = uiState.copy(cliServerUrl = "Scanning LAN (UDP 8766)...")
+                        uiState = uiState.copy(cliError = null, statusText = "Scanning LAN (UDP 8766)...")
                         lifecycleScope.launch {
                             val found = DiscoveryClient.discoverOnce(3500)
                             if (isFinishing || isDestroyed) return@launch
-                            uiState = if (found != null) {
-                                uiState.copy(
-                                    cliServerUrl = "${found.wsUrl} (${found.name})",
-                                    statusText = "Found CLI server automatically at ${found.host}",
+                            if (found != null) {
+                                uiState = uiState.copy(
+                                    cliServerUrl = found.wsUrl,
+                                    statusText = "Found CLI server at ${found.wsUrl} (${found.name}) — append ?code=...",
                                 )
+                                prefs.edit().putString(KEY_CLI_URL, found.wsUrl).apply()
                             } else {
-                                uiState.copy(
-                                    cliServerUrl = "Not found (run: omniarm serve --host 0.0.0.0)",
+                                uiState = uiState.copy(
+                                    cliError = "No CLI server found on UDP 8766 (run: omniarm serve --host 0.0.0.0)",
                                 )
                             }
                         }
@@ -280,12 +368,27 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         sliderJobs.values.forEach { it.cancel() }
         sliderJobs.clear()
+        testPhotoJob?.cancel()
         activeMoveCall?.cancel()
         torchController.unregisterTorchCallback()
-        if (uiState.torchOn) {
-            torchController.setTorch(false)
+        runCatching {
+            httpClient.dispatcher.cancelAll()
+            httpClient.dispatcher.executorService.shutdown()
+            httpClient.connectionPool.evictAll()
         }
         super.onDestroy()
+    }
+
+    private fun stripPairingCode(rawUrl: String): String {
+        val qIdx = rawUrl.indexOf('?')
+        val hIdx = rawUrl.indexOf('#')
+        val cut = when {
+            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+            qIdx >= 0 -> qIdx
+            hIdx >= 0 -> hIdx
+            else -> -1
+        }
+        return if (cut >= 0) rawUrl.substring(0, cut) else rawUrl
     }
 
     private fun refreshCameraPermission() {
@@ -312,7 +415,7 @@ class MainActivity : ComponentActivity() {
         query: Map<String, String>,
         allowLanHttp: Boolean,
     ): HttpUrl? {
-        if (rawBase.contains('\n') || rawBase.contains('\r') || rawBase.contains(' ')) return null
+        if (rawBase.any { it <= ' ' || it == '\u007f' }) return null
         val parsed = rawBase.trimEnd('/').toHttpUrlOrNull() ?: return null
         val isDefaultLocalHttp = parsed.scheme == "http" && (
             parsed.host == "192.168.4.1" ||
@@ -393,10 +496,10 @@ class MainActivity : ComponentActivity() {
                     } else {
                         onFinished?.invoke()
                         val errObj = runCatching {
-                            jsonParser.parseToJsonElement(bodyText).jsonObject
+                            jsonParser.parseToJsonElement(bodyText) as? JsonObject
                         }.getOrNull()
-                        val errCode = errObj?.get("error")?.jsonPrimitive?.contentOrNull
-                        val errMsg = errObj?.get("message")?.jsonPrimitive?.contentOrNull
+                        val errCode = (errObj?.get("error") as? JsonPrimitive)?.contentOrNull
+                        val errMsg = (errObj?.get("message") as? JsonPrimitive)?.contentOrNull
                         uiState = uiState.copy(
                             statusText = errMsg ?: "HTTP $code",
                             estop = if (errCode == "ERR_ESTOP_ACTIVE") true else uiState.estop,
@@ -407,27 +510,29 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    private fun JsonElement?.primOrNull(): JsonPrimitive? = this as? JsonPrimitive
+
     private fun applyResponseState(bodyText: String, fallbackLabel: String) {
-        val parsed = runCatching { jsonParser.parseToJsonElement(bodyText).jsonObject }.getOrNull()
+        val parsed = runCatching { jsonParser.parseToJsonElement(bodyText) as? JsonObject }.getOrNull()
         if (parsed == null) {
             uiState = uiState.copy(statusText = fallbackLabel)
             return
         }
-        val angles = parsed["angles"]?.jsonObject
-        val target = parsed["target"]?.jsonObject ?: angles
-        val b = angles?.get("base")?.jsonPrimitive?.intOrNull
-        val s = angles?.get("shoulder")?.jsonPrimitive?.intOrNull
-        val e = angles?.get("elbow")?.jsonPrimitive?.intOrNull
-        val c = angles?.get("claw")?.jsonPrimitive?.intOrNull
-        val tb = target?.get("base")?.jsonPrimitive?.intOrNull
-        val ts = target?.get("shoulder")?.jsonPrimitive?.intOrNull
-        val te = target?.get("elbow")?.jsonPrimitive?.intOrNull
-        val tc = target?.get("claw")?.jsonPrimitive?.intOrNull
-        val q = parsed["queuePending"]?.jsonPrimitive?.intOrNull ?: 0
-        val ic = parsed["interruptCount"]?.jsonPrimitive?.intOrNull ?: 0
-        val estop = parsed["estop"]?.jsonPrimitive?.booleanOrNull
-        val ledOn = parsed["ledOn"]?.jsonPrimitive?.booleanOrNull
-        val speedLevel = parsed["speedLevel"]?.jsonPrimitive?.contentOrNull
+        val angles = parsed["angles"] as? JsonObject
+        val target = (parsed["target"] as? JsonObject) ?: angles
+        val b = angles?.get("base").primOrNull()?.intOrNull
+        val s = angles?.get("shoulder").primOrNull()?.intOrNull
+        val e = angles?.get("elbow").primOrNull()?.intOrNull
+        val c = angles?.get("claw").primOrNull()?.intOrNull
+        val tb = target?.get("base").primOrNull()?.intOrNull
+        val ts = target?.get("shoulder").primOrNull()?.intOrNull
+        val te = target?.get("elbow").primOrNull()?.intOrNull
+        val tc = target?.get("claw").primOrNull()?.intOrNull
+        val q = parsed["queuePending"].primOrNull()?.intOrNull ?: 0
+        val ic = parsed["interruptCount"].primOrNull()?.intOrNull ?: 0
+        val estop = parsed["estop"].primOrNull()?.booleanOrNull
+        val ledOn = parsed["ledOn"].primOrNull()?.booleanOrNull
+        val speedLevel = parsed["speedLevel"].primOrNull()?.contentOrNull
 
         val telemetry = if (b != null && s != null && e != null && c != null) {
             "Angles: B$b° S$s° E$e° C$c° | Queue: $q | Int: $ic"

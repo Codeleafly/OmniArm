@@ -67,6 +67,7 @@ export class VirtualArm {
 
     this.current = { ...initialAngles };
     this.target = { ...initialAngles };
+    this.speedLevel = 'normal';
     this.stepDeg = 2;
     this.stepDelayMs = 15;
     this.ledOn = false;
@@ -111,6 +112,7 @@ export class VirtualArm {
       paused: this.paused,
       estop: this.estop,
       ledOn: this.ledOn,
+      speedLevel: this.speedLevel,
       taskEpoch: this.taskEpoch,
       interruptCount: this.interruptCount,
       lastInterruptedTask: this.lastInterruptedTask
@@ -204,6 +206,23 @@ export class VirtualArm {
   execute(command, params = {}) {
     if (command === 'arm.status') {
       return this.getStatus();
+    }
+
+    if (command === 'arm.pinmap') {
+      return {
+        ok: true,
+        platform: 'sim',
+        board: 'ESP32-WROOM-32 (38-Pin Virtual)',
+        servos: 'TowerPro SG92R 180 deg',
+        pins: { ...this.pins, led: 2 },
+        sides: {
+          base: 'Right (D18)',
+          shoulder: 'Right (D19)',
+          elbow: 'Right (D23)',
+          claw: 'Left (D25)',
+          led: 'Onboard (D2)',
+        },
+      };
     }
 
     if (command === 'arm.estop') {
@@ -311,6 +330,41 @@ export class VirtualArm {
         this.holdRemainingMs = seq[0].holdMs;
         this._applyMoveTarget(seq[0]);
         this.activeTask = { command, totalSteps: seq.length, stepIndex: 0, epoch: this.taskEpoch };
+        return this.getStatus();
+      }
+      case 'arm.demo': {
+        const seq = [
+          { base: 90, shoulder: 90, elbow: 90, claw: 40, holdMs: 250 },
+          { base: 45, shoulder: 130, elbow: 115, claw: 40, holdMs: 300 },
+          { claw: 120, holdMs: 300 },
+          { shoulder: 75, elbow: 90, holdMs: 250 },
+          { base: 135, shoulder: 120, elbow: 105, holdMs: 300 },
+          { claw: 40, holdMs: 300 },
+          { base: 90, shoulder: 90, elbow: 90, claw: 90, holdMs: 250 },
+        ];
+        this.sequenceQueue = seq.slice(1);
+        this.holdRemainingMs = seq[0].holdMs;
+        this._applyMoveTarget(seq[0]);
+        this.activeTask = { command, totalSteps: seq.length, stepIndex: 0, epoch: this.taskEpoch };
+        return this.getStatus();
+      }
+      case 'arm.speed': {
+        const level = params.level || 'normal';
+        if (level === 'slow') {
+          this.speedLevel = 'slow';
+          this.stepDeg = 1;
+          this.stepDelayMs = 25;
+        } else if (level === 'fast') {
+          this.speedLevel = 'fast';
+          this.stepDeg = 4;
+          this.stepDelayMs = 10;
+        } else if (level === 'normal') {
+          this.speedLevel = 'normal';
+          this.stepDeg = 2;
+          this.stepDelayMs = 15;
+        } else {
+          return { ok: false, error: 'ERR_INVALID_PAYLOAD', message: 'Speed level must be slow, normal, or fast.' };
+        }
         return this.getStatus();
       }
       case 'arm.move': {

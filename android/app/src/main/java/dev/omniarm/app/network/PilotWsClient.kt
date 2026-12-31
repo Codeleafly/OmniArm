@@ -53,11 +53,10 @@ data class ConnectionUiStatus(
 )
 
 /**
- * Stage D scaffold: RFC 6455 WebSocket client with HMAC-SHA256 pairing auth
- * for connecting the Android companion app directly to `omniarm serve`.
- * In v0.0.1-alpha, `MainActivity` uses Direct ESP32 HTTP (`POST` mutations),
- * `TorchController`, and UDP 8766 Auto-Find CLI; WS streaming & CameraX
- * snapshot capture are wired in Stage D.
+ * RFC 6455 WebSocket client with HMAC-SHA256 pairing auth for connecting the
+ * Android companion app directly to `omniarm serve`. Supports remote Camera2
+ * JPEG snapshots (binary framing + SHA-256), live flashlight control, device
+ * telemetry, and optional ESP32 HTTP relay commands.
  */
 class PilotWsClient(
     private val context: Context,
@@ -93,6 +92,7 @@ class PilotWsClient(
     @Volatile
     private var webSocket: WebSocket? = null
     private val socketGeneration = AtomicLong(0L)
+    private val terminatedGeneration = AtomicLong(0L)
     @Volatile
     private var shouldStayConnected = false
     @Volatile
@@ -194,6 +194,7 @@ class PilotWsClient(
         sha256: String,
         chunkSize: Int = 512 * 1024,
     ): Int {
+        val ws = webSocket ?: return 0
         val totalChunks = maxOf(1, (bytes.size + chunkSize - 1) / chunkSize)
         for (i in 0 until totalChunks) {
             val start = i * chunkSize
@@ -210,7 +211,9 @@ class PilotWsClient(
                 ),
                 slice,
             )
-            webSocket?.send(frame.toByteString())
+            if (!ws.send(frame.toByteString())) {
+                return 0
+            }
         }
         return totalChunks
     }
@@ -407,6 +410,7 @@ class PilotWsClient(
 
     private fun handleSocketTerminated(gen: Long, code: Int, reason: String) {
         if (gen != socketGeneration.get()) return
+        if (terminatedGeneration.getAndSet(gen) == gen) return
         webSocket = null
         cancelActiveCommands()
         incomingChunks.clear()

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.omniarm.app.BuildConfig
+import dev.omniarm.app.network.ConnectionState
 
 data class ArmUiState(
     val esp32Url: String = "http://192.168.4.1",
@@ -43,12 +44,17 @@ data class ArmUiState(
     val claw: Float = 90f,
     val cameraGranted: Boolean = false,
     val torchOn: Boolean = false,
+    val lastPhotoInfo: String? = null,
     val ledOn: Boolean = false,
     val estop: Boolean = false,
     val speedLevel: String = "normal",
-    val cliServerUrl: String = "Not discovered yet",
+    val cliServerUrl: String = "",
+    val cliConnectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val cliLatencyMs: Long? = null,
+    val cliError: String? = null,
+    val cliPaused: Boolean = false,
     val telemetryLine: String = "Angles: — | Queue: 0 | Interrupts: 0",
-    val statusText: String = "Ready — connect phone to OmniArm-XXXX AP",
+    val statusText: String = "Ready — connect phone to OmniArm-XXXX AP or CLI server",
 )
 
 private val CompactButtonPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
@@ -59,9 +65,14 @@ fun OmniArmHomeScreen(
     onUrlChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
     onAllowLanHttpChange: (Boolean) -> Unit,
+    onCliUrlChange: (String) -> Unit,
+    onConnectCli: () -> Unit,
+    onDisconnectCli: () -> Unit,
+    onTogglePauseCli: () -> Unit,
     onJointChange: (joint: String, value: Float) -> Unit,
     onRequestCamera: () -> Unit,
     onToggleTorch: () -> Unit,
+    onTestPhoto: () -> Unit,
     onToggleLed: () -> Unit,
     onCenterSeq: () -> Unit,
     onSweepTest: () -> Unit,
@@ -76,6 +87,9 @@ fun OmniArmHomeScreen(
     onHome: () -> Unit,
     onDemoPickDrop: () -> Unit,
 ) {
+    val isCliConnected = state.cliConnectionState == ConnectionState.CONNECTED
+    val isCliActive = state.cliConnectionState != ConnectionState.DISCONNECTED
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -101,7 +115,7 @@ fun OmniArmHomeScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "4-DOF Arm + External Camera & Torch",
+                        text = "4-DOF Arm + External Camera & AI Torch",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -113,28 +127,81 @@ fun OmniArmHomeScreen(
                 )
             }
 
-            // Connection & Security Card
+            // CLI Server WebSocket Connection Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ESP32 Secure Endpoint", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("CLI Server (WebSocket Hub)", style = MaterialTheme.typography.titleSmall)
+                        val badgeText = buildString {
+                            append(state.cliConnectionState.name)
+                            if (isCliConnected && state.cliLatencyMs != null) {
+                                append(" • ${state.cliLatencyMs}ms")
+                            }
+                            if (state.cliPaused) {
+                                append(" • PAUSED")
+                            }
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                state.cliPaused -> MaterialTheme.colorScheme.error
+                                isCliConnected -> MaterialTheme.colorScheme.primary
+                                isCliActive -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                     OutlinedTextField(
-                        value = state.esp32Url,
-                        onValueChange = onUrlChange,
+                        value = state.cliServerUrl,
+                        onValueChange = onCliUrlChange,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("ESP32 URL (http://192.168.4.1)") },
+                        label = { Text("CLI Pairing URL (ws://IP:8765?code=...)") },
                     )
-                    OutlinedTextField(
-                        value = state.apiToken,
-                        onValueChange = onTokenChange,
+                    if (!state.cliError.isNullOrBlank()) {
+                        Text(
+                            text = state.cliError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("Optional X-OmniArm-Token (memory only)") },
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onDiscoverCli,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text("AUTO-FIND CLI", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = if (isCliActive) onDisconnectCli else onConnectCli,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCliActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Text(
+                                if (isCliActive) "DISCONNECT" else "CONNECT CLI",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -142,11 +209,11 @@ fun OmniArmHomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                text = "Allow Local LAN HTTP (192.168.x.x / 10.x.x.x)",
+                                text = "Allow Local LAN ws:// / http://",
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             Text(
-                                text = "Warning: unencrypted LAN HTTP. Android OS network_security_config still restricts cleartext to 192.168.4.1, 127.0.0.1 & localhost unless using HTTPS or omniarm serve.",
+                                text = "Opt-in for private LAN IP (192.168.x.x / 10.x.x.x). Global cleartext remains denied by default.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -156,42 +223,19 @@ fun OmniArmHomeScreen(
                             onCheckedChange = onAllowLanHttpChange,
                         )
                     }
-                    Text(
-                        text = state.statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.estop) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = state.telemetryLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "CLI Server: ${state.cliServerUrl}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isCliActive) {
                         OutlinedButton(
-                            onClick = onRefreshStatus,
-                            modifier = Modifier.weight(1f),
+                            onClick = onTogglePauseCli,
+                            modifier = Modifier.fillMaxWidth(),
                             contentPadding = CompactButtonPadding,
                         ) {
-                            Text("STATUS", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onDiscoverCli,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = CompactButtonPadding,
-                        ) {
-                            Text("FIND CLI", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onToggleLed,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = CompactButtonPadding,
-                        ) {
-                            Text(if (state.ledOn) "LED ON" else "LED OFF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                if (state.cliPaused) "RESUME AI CONTROL" else "PAUSE AI CONTROL (KILL-SWITCH)",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                 }
@@ -203,16 +247,23 @@ fun OmniArmHomeScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("External Camera & AI Flashlight", style = MaterialTheme.typography.titleSmall)
+                    Text("External Camera2 & AI Flashlight", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = if (state.cameraGranted) {
-                            "Camera permission granted & torch ready. (v0.0.1-alpha: Direct HTTP + Torch; live CameraX snapshot capture is planned for Stage D.)"
+                            "Camera2 ready for remote JPEG snapshots & live torch control (CLI: omniarm snap / omniarm torch)."
                         } else {
-                            "Grant camera access for external lighting control (CameraX live snapshot capture planned for Stage D)."
+                            "Grant camera access to enable remote Camera2 snapshots & AI flashlight control."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!state.lastPhotoInfo.isNullOrBlank()) {
+                        Text(
+                            text = "Last Photo: ${state.lastPhotoInfo}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!state.cameraGranted) {
                             OutlinedButton(
@@ -221,6 +272,14 @@ fun OmniArmHomeScreen(
                                 contentPadding = CompactButtonPadding,
                             ) {
                                 Text("GRANT CAMERA", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onTestPhoto,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = CompactButtonPadding,
+                            ) {
+                                Text("TEST PHOTO", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Button(
@@ -236,6 +295,57 @@ fun OmniArmHomeScreen(
                             ),
                         ) {
                             Text(if (state.torchOn) "FLASHLIGHT: ON" else "FLASHLIGHT: OFF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            // ESP32 Direct Endpoint Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("ESP32 Direct HTTP Endpoint", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = state.esp32Url,
+                        onValueChange = onUrlChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("ESP32 URL (http://192.168.4.1)") },
+                    )
+                    OutlinedTextField(
+                        value = state.apiToken,
+                        onValueChange = onTokenChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Optional X-OmniArm-Token (memory only)") },
+                    )
+                    Text(
+                        text = state.statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.estop) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = state.telemetryLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onRefreshStatus,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text("STATUS", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onToggleLed,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text(if (state.ledOn) "LED ON" else "LED OFF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

@@ -9,6 +9,7 @@ import {
   resolveOutDir,
 } from '../config.js';
 import { deleteMacro, listMacros, loadMacro, saveMacro } from '../commands/macros.js';
+import { getAllFeatures } from '../commands/features.js';
 import {
   deleteScript,
   exportScript,
@@ -17,8 +18,14 @@ import {
   loadScript,
   saveScript,
 } from '../commands/scripts.js';
-import { compileDrawBatch } from '../engine/draw.js';
 import { executeOmniScript, lintOmniScript } from '../engine/omniscript.js';
+import {
+  CLAW_CLOSE_ANGLE,
+  CLAW_OPEN_ANGLE,
+  DEFAULT_JOINT_PINS,
+  DEFAULT_POSES,
+  DEFAULT_SOFT_LIMITS,
+} from '../sim/virtual-arm.js';
 import { sendIpcCommand } from '../ipc/client.js';
 import {
   applyTemplateVars,
@@ -49,7 +56,20 @@ import {
   validateCommandParams,
 } from '../protocol/schema.js';
 
+/**
+ * Zero-Dependency 2026 MCP Specification Implementation
+ *
+ * AGENTS.md and .github/workflows/ci.yml strictly require `"dependencies": {}` in cli/package.json.
+ * Therefore `@modelcontextprotocol/server` (TS SDK v2) / `@modelcontextprotocol/sdk` is NOT installed.
+ * Instead, this server implements the verified 2026-07-28 MCP specification directly in pure Node.js ESM:
+ *  - Stateless `server/discover` RPC (`resultType: "complete"`, `supportedVersions`, `ttlMs`, `cacheScope`, `_meta`)
+ *  - Per-request `_meta["io.modelcontextprotocol/protocolVersion"]` validation (`-32022 UnsupportedProtocolVersionError`)
+ *  - Per-request `_meta["io.modelcontextprotocol/logLevel"]` support + backward-compat `logging/setLevel` (deprecated in 2026-07-28 per SEP-2577)
+ *  - Full backward compatibility with 2025-11-25, 2025-06-18, 2025-03-26, and 2024-11-05 `initialize` handshakes
+ *  - Enriched `serverInfo`, `capabilities`, `resources`, `prompts`, strict `inputSchema`, `outputSchema`, `structuredContent`, and tool `annotations`
+ */
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
+  '2026-07-28',
   '2025-11-25',
   '2025-06-18',
   '2025-03-26',
@@ -57,23 +77,64 @@ export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
 ]);
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
+export const SERVER_INFO = Object.freeze({
+  name: 'omniarm-mcp',
+  title: 'OmniArm MCP Server',
+  version: VERSION,
+  description: 'Zero-dependency MCP server for the OmniArm 4-DOF SG92R robotic arm, external Android phone Camera2/torch, and OmniArmScript DSL.',
+  websiteUrl: 'https://github.com/Codeleafly/OmniArm',
+});
+
+export const SERVER_CAPABILITIES = Object.freeze({
+  tools: Object.freeze({ listChanged: false }),
+  resources: Object.freeze({ listChanged: false }),
+  prompts: Object.freeze({ listChanged: false }),
+  // Retained for <=2025-11-25 clients; protocol logging/setLevel is deprecated in 2026-07-28 (SEP-2577) in favor of stderr / OpenTelemetry.
+  logging: Object.freeze({}),
+});
+
+export const LOG_LEVELS = Object.freeze([
+  'debug',
+  'info',
+  'notice',
+  'warning',
+  'error',
+  'critical',
+  'alert',
+  'emergency',
+]);
+const LOG_LEVEL_SET = new Set(LOG_LEVELS);
+const LOG_LEVEL_SEVERITY = Object.freeze(
+  Object.fromEntries(LOG_LEVELS.map((lvl, idx) => [lvl, idx])),
+);
+
 const JSONRPC_ERRORS = Object.freeze({
   PARSE_ERROR: -32700,
   INVALID_REQUEST: -32600,
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32602,
   INTERNAL_ERROR: -32603,
+  // Official MCP 2026-07-28 error code range (-32020..-32099)
+  HEADER_MISMATCH: -32020,
+  MISSING_CLIENT_CAPABILITY: -32021,
+  UNSUPPORTED_PROTOCOL_VERSION: -32022,
 });
+
+const META_PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
+const META_LOG_LEVEL = 'io.modelcontextprotocol/logLevel';
+const META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
+
+const DEFAULT_CACHE_TTL_MS = 3_600_000;
 
 const MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024;
 
 const SERVER_INSTRUCTIONS = [
-  'OmniArm controls paired Android, Windows, Linux, macOS, and Chromium browser targets via local IPC.',
-  'Prefer fast text observation (omni_observe) over screenshots unless UI tree is empty, visual/canvas/game, or final proof is needed.',
-  'Mutating tools default to returnObserve=true so one call acts AND returns updated state (pass observeDiff=true to save tokens, or returnObserve=false when batching).',
-  'Use omni_workflow for multi-step sequences or saved parameterized macros, and omni_wait_for instead of sleep/screenshot polling.',
-  'On ERR_TIMEOUT with an actionId, call omni_action_status first — never blind-retry unknown mutating actions.',
-  'On ERR_PAUSED_BY_USER or ERR_USER_DENIED, stop and wait for the user. Never attempt to solve CAPTCHAs or anti-bot challenges.',
+  'OmniArm controls a 4-DOF desktop robotic arm (ESP32-WROOM-32 38-pin, 4x TowerPro SG92R 180° servos: BASE=D18, SHOULDER=D19, ELBOW=D23, CLAW=D25, LED=D2) and an external Android companion phone Camera2 + flashlight/torch via the local omniarm daemon.',
+  'Prefer arm_observe (set snap=true for JPEG photo + live joint angles) or camera_snapshot to inspect the physical workspace; use camera_torch (on=true/false) when lighting is dim.',
+  'Use arm_move, arm_home, arm_center_seq (safe 1-by-1 90° calibration), arm_sweep_test (wiring verification), arm_grip, arm_pose, arm_wave, arm_speed, and arm_led to control the arm.',
+  'Safety & preemption: pass interrupt=true or call arm_interrupt to cancel active motion immediately; arm_estop (action="engage") always fails safe and is never blocked. After timeouts, inspect arm_status before retrying.',
+  'Use omni_script to lint, run, profile, or manage flat zero-eval OmniArmScript robotics + camera/torch programs.',
+  'Reference resources: omniarm://pinmap, omniarm://features, omniarm://status, omniarm://script-guide. Guided prompts: calibrate-arm, pick-and-place, inspect-workspace.',
 ].join(' ');
 
 const SELECTOR_SCHEMA = {
@@ -103,6 +164,82 @@ const SPEED_OPTIONS_PROPS = {
   observeDiff: { type: 'boolean', description: 'When returnObserve is true, return compact diff vs previous snapshot (default: false).' },
   settleMs: { type: 'integer', minimum: 0, maximum: 5000, description: 'Max smart-settle wait budget in ms.' },
   timeoutMs: { type: 'integer', minimum: 100, maximum: 300000, description: 'Request timeout in ms.' },
+};
+
+const ANGLES_SCHEMA = {
+  type: 'object',
+  properties: {
+    base: { type: 'integer', minimum: 0, maximum: 180 },
+    shoulder: { type: 'integer', minimum: 0, maximum: 180 },
+    elbow: { type: 'integer', minimum: 0, maximum: 180 },
+    claw: { type: 'integer', minimum: 0, maximum: 180 },
+  },
+  additionalProperties: false,
+};
+
+const ARM_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    platform: { type: 'string' },
+    angles: ANGLES_SCHEMA,
+    target: ANGLES_SCHEMA,
+    moving: { type: 'boolean' },
+    estop: { type: 'boolean' },
+    paused: { type: 'boolean' },
+    ledOn: { type: 'boolean' },
+    speedLevel: { type: 'string' },
+    sequencePending: { type: 'integer' },
+    interruptCount: { type: 'integer' },
+  },
+  required: ['ok'],
+  additionalProperties: true,
+};
+
+const CAMERA_STATUS_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    torchOn: { type: 'boolean' },
+    hasFlashlight: { type: 'boolean' },
+    cameraGranted: { type: 'boolean' },
+  },
+  required: ['ok'],
+  additionalProperties: true,
+};
+
+const CAMERA_SNAPSHOT_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    imagePath: { type: 'string' },
+    bytes: { type: 'integer' },
+    width: { type: ['integer', 'null'] },
+    height: { type: ['integer', 'null'] },
+    camera: { type: 'string' },
+    torchOn: { type: ['boolean', 'null'] },
+  },
+  required: ['ok', 'imagePath', 'bytes', 'camera'],
+  additionalProperties: true,
+};
+
+const SCRIPT_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    executedSteps: { type: 'integer' },
+    totalMs: { type: 'number' },
+    parseMs: { type: 'number' },
+    deviceMs: { type: 'number' },
+    opCount: { type: 'integer' },
+    count: { type: 'integer' },
+    scripts: { type: 'array' },
+    errors: { type: 'array' },
+    warnings: { type: 'array' },
+    logs: { type: 'array' },
+  },
+  required: ['ok'],
+  additionalProperties: true,
 };
 
 const BASE_OUTPUT_SCHEMA = {
@@ -605,8 +742,8 @@ export const MCP_TOOLS = Object.freeze([
   },
   {
     name: 'omni_script',
-    title: 'Run or Manage OmniScript DSL',
-    description: 'Execute flat, zero-AST, zero-eval OmniScript micro-DSL (launch, tap, type, draw, loops, if_visible, try/catch, assertions, System 1 reflexes), dry-run lint/cost estimate, profile per-step ms, or save/list/show/delete/export/import scripts with {{var=default}}.',
+    title: 'Run or Manage OmniArmScript DSL',
+    description: 'Execute flat, zero-AST, zero-eval OmniArmScript robotics + camera/torch micro-DSL (arm_move, arm_home, arm_center_seq, arm_sweep_test, arm_wave, arm_grip, arm_pose, arm_sequence, arm_interrupt, arm_estop, arm_resume, arm_led, arm_speed, arm_calibrate, torch, snap, observe_arm, wait_idle, loops, if_angle/if_estop/if_moving/if_torch, try/catch, assertions), lint, profile, or save/list/show/delete/export/import scripts with {{var=default}}.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -621,30 +758,290 @@ export const MCP_TOOLS = Object.freeze([
       },
       additionalProperties: false,
     },
-    outputSchema: BASE_OUTPUT_SCHEMA,
-    annotations: makeAnnotations({ title: 'Run or Manage OmniScript DSL', openWorld: true }),
+    outputSchema: SCRIPT_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Run or Manage OmniArmScript DSL', openWorld: true }),
   },
   {
-    name: 'omni_draw',
-    title: 'High-Speed Batched Draw Engine',
-    description: 'Paint complex vector/raster scenes in 1–3 calls using native batched strokes with zero LLM round-trip per stroke (line, polyline, rect, fill_rect, triangle, polygon, fill_poly, circle, fill_circle, ellipse, arc, bezier, cross, star, dot, scatter_dots, grid, spiral, svg_path, stroke_batch).',
+    name: 'arm_status',
+    title: 'Robot Arm Status',
+    description: 'Read live 4-DOF robot arm joint angles (base, shoulder, elbow, claw), moving state, E-STOP, LED, queue, and interrupt count.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Robot Arm Status', readOnly: true, idempotent: true }),
+  },
+  {
+    name: 'arm_move',
+    title: 'Move Robot Arm Joints',
+    description: 'Smoothly move one or more 4-DOF robot arm joints (0..180 deg, soft-clamped by firmware/simulator).',
     inputSchema: {
       type: 'object',
       properties: {
         target: TARGET_PROP,
-        ops: { type: 'array', description: 'Array of draw op objects.', items: { type: 'object' } },
-        width: { type: 'integer', minimum: 1, maximum: 100000 },
-        height: { type: 'integer', minimum: 1, maximum: 100000 },
-        batchSize: { type: 'integer', minimum: 1, maximum: 10, description: 'Strokes per native gesture batch (default: 8).' },
-        gapMs: { type: 'integer', minimum: 0, maximum: 500, description: 'Pause between batches in ms (default: 12).' },
-        dryRun: { type: 'boolean', description: 'Estimate strokes & duration without executing.' },
-        timeoutMs: { type: 'integer', minimum: 100, maximum: 300000 },
+        base: { type: 'integer', minimum: 0, maximum: 180 },
+        shoulder: { type: 'integer', minimum: 0, maximum: 180 },
+        elbow: { type: 'integer', minimum: 0, maximum: 180 },
+        claw: { type: 'integer', minimum: 0, maximum: 180 },
+        speed: { type: 'integer', minimum: 1, maximum: 100 },
+        interrupt: { type: 'boolean', description: 'Preempt any active motion immediately.' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
       },
-      required: ['ops'],
       additionalProperties: false,
     },
-    outputSchema: BASE_OUTPUT_SCHEMA,
-    annotations: makeAnnotations({ title: 'High-Speed Batched Draw Engine' }),
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Move Robot Arm Joints' }),
+  },
+  {
+    name: 'arm_home',
+    title: 'Home Robot Arm (90°)',
+    description: 'Move all 4 joints smoothly to safe HOME 90 deg.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, interrupt: { type: 'boolean' }, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Home Robot Arm (90°)', idempotent: true }),
+  },
+  {
+    name: 'arm_center_seq',
+    title: 'Auto 1-by-1 Center 90°',
+    description: 'Safely center BASE -> SHOULDER -> ELBOW -> CLAW sequentially one joint at a time to prevent power brownout.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, interrupt: { type: 'boolean' }, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Auto 1-by-1 Center 90°', idempotent: true }),
+  },
+  {
+    name: 'arm_sweep_test',
+    title: 'Wiring Verification Sweep Test',
+    description: 'Nudge each servo 1-by-1 to verify physical wiring matches D18/D19/D23/D25.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, interrupt: { type: 'boolean' }, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Wiring Verification Sweep Test' }),
+  },
+  {
+    name: 'arm_wave',
+    title: 'Wave Greeting Demo',
+    description: 'Run the robot arm wave greeting demo sequence.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, interrupt: { type: 'boolean' }, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Wave Greeting Demo' }),
+  },
+  {
+    name: 'arm_grip',
+    title: 'Control Claw Gripper',
+    description: 'Open or close the claw gripper, or move it to an explicit angle (0..180 deg).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        state: { type: 'string', enum: ['open', 'close'] },
+        angle: { type: 'integer', minimum: 0, maximum: 180 },
+        interrupt: { type: 'boolean' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Control Claw Gripper' }),
+  },
+  {
+    name: 'arm_pose',
+    title: 'Play or Save Arm Pose',
+    description: 'Play a preset/saved pose (home, pick, drop, wave, or custom) or save a new pose.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        name: { type: 'string' },
+        action: { type: 'string', enum: ['play', 'save'] },
+        angles: ANGLES_SCHEMA,
+        interrupt: { type: 'boolean' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Play or Save Arm Pose' }),
+  },
+  {
+    name: 'arm_interrupt',
+    title: 'Preemptive Arm Interrupt',
+    description: 'Immediately cancel active motion/sequence and optionally dispatch an atomic replacement command.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        reason: { type: 'string' },
+        nextCommand: {
+          type: 'object',
+          properties: {
+            command: { type: 'string' },
+            params: { type: 'object' },
+          },
+          required: ['command'],
+          additionalProperties: false,
+        },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      ...ARM_OUTPUT_SCHEMA,
+      properties: {
+        ...ARM_OUTPUT_SCHEMA.properties,
+        interrupted: { type: 'boolean' },
+      },
+    },
+    annotations: makeAnnotations({ title: 'Preemptive Arm Interrupt' }),
+  },
+  {
+    name: 'arm_estop',
+    title: 'Robot Arm E-STOP',
+    description: 'Engage (fail-safe, never blocked) or clear emergency stop on the robot arm.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        action: { type: 'string', enum: ['engage', 'clear'] },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Robot Arm E-STOP', destructive: true }),
+  },
+  {
+    name: 'arm_led',
+    title: 'Toggle ESP32 Status LED',
+    description: 'Turn ESP32 onboard LED D2 on or off.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        on: { type: 'boolean' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      required: ['on'],
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Toggle ESP32 Status LED', idempotent: true }),
+  },
+  {
+    name: 'arm_speed',
+    title: 'Set Arm Speed Preset',
+    description: 'Set robot arm motion speed preset: slow, normal, or fast.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        level: { type: 'string', enum: ['slow', 'normal', 'fast'] },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      required: ['level'],
+      additionalProperties: false,
+    },
+    outputSchema: ARM_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Set Arm Speed Preset', idempotent: true }),
+  },
+  {
+    name: 'arm_observe',
+    title: 'Observe Arm + External Camera',
+    description: 'Combined AI perception: read live robot arm joint angles and optionally capture an external Camera2 JPEG snapshot from the Android phone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetArm: TARGET_PROP,
+        targetCam: TARGET_PROP,
+        snap: { type: 'boolean', description: 'Capture JPEG photo from Android phone camera.' },
+        camera: { type: 'string', enum: ['back', 'front'] },
+        maxWidth: { type: 'integer', minimum: 160, maximum: 1920 },
+        quality: { type: 'integer', minimum: 10, maximum: 100 },
+        torch: { type: 'boolean' },
+        outDir: { type: 'string' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 60000 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean' },
+        arm: { type: 'object' },
+        snapshot: { type: 'object' },
+      },
+      required: ['ok', 'arm'],
+      additionalProperties: true,
+    },
+    annotations: makeAnnotations({ title: 'Observe Arm + External Camera', readOnly: true }),
+  },
+  {
+    name: 'camera_torch',
+    title: 'Control Phone Flashlight',
+    description: 'Turn the connected Android companion phone flashlight/torch ON or OFF to illuminate the robot arm workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        on: { type: 'boolean' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 },
+      },
+      required: ['on'],
+      additionalProperties: false,
+    },
+    outputSchema: CAMERA_STATUS_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Control Phone Flashlight', idempotent: true }),
+  },
+  {
+    name: 'camera_snapshot',
+    title: 'Capture Phone Camera2 Photo',
+    description: 'Capture a JPEG photo from the connected Android companion phone camera (optional lens, maxWidth, quality, and torch).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: TARGET_PROP,
+        camera: { type: 'string', enum: ['back', 'front'] },
+        maxWidth: { type: 'integer', minimum: 160, maximum: 1920 },
+        quality: { type: 'integer', minimum: 10, maximum: 100 },
+        torch: { type: 'boolean' },
+        includeImage: { type: 'boolean', description: 'Return MCP image content block (default: true).' },
+        outDir: { type: 'string' },
+        name: { type: 'string' },
+        timeoutMs: { type: 'integer', minimum: 100, maximum: 60000 },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: CAMERA_SNAPSHOT_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Capture Phone Camera2 Photo', readOnly: true }),
+  },
+  {
+    name: 'camera_status',
+    title: 'Phone Camera & Torch Status',
+    description: 'Check Android companion camera permission, flashlight availability, and live torch state.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: TARGET_PROP, timeoutMs: { type: 'integer', minimum: 100, maximum: 30000 } },
+      additionalProperties: false,
+    },
+    outputSchema: CAMERA_STATUS_OUTPUT_SCHEMA,
+    annotations: makeAnnotations({ title: 'Phone Camera & Torch Status', readOnly: true, idempotent: true }),
   },
   {
     name: 'omni_form',
@@ -741,6 +1138,284 @@ export const MCP_TOOLS = Object.freeze([
 ]);
 
 const TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
+
+const SCRIPT_GUIDE_MARKDOWN = `# OmniArmScript Quick Reference (Pure Robotics + Camera/Torch)
+
+Flat, zero-AST, zero-eval micro-DSL for the OmniArm 4-DOF SG92R robotic arm and external Android Camera2/torch.
+UI automation / \`draw.js\` are NOT part of OmniArmScript.
+
+## Robot Arm Commands
+- \`arm_home\` — move all 4 joints smoothly to 90°
+- \`arm_center_seq\` — safe 1-by-1 90° horn calibration (BASE → SHOULDER → ELBOW → CLAW)
+- \`arm_sweep_test\` — nudge each servo 1-by-1 to verify wiring (D18/D19/D23/D25)
+- \`arm_wave\` / \`arm_demo\` — preset wave greeting or pick-and-drop sequence
+- \`arm_move base=90 shoulder=120 elbow=100 claw=60\` — smooth move (0..180°, soft-clamped)
+- \`arm_grip open\` | \`arm_grip close\` | \`arm_grip 75\` — control claw gripper
+- \`arm_pose play pick\` | \`arm_pose save my_pose\` — named pose library (max 32)
+- \`arm_sequence [...]\` — multi-step queued motion sequence (up to 64 steps)
+- \`arm_speed slow|normal|fast\` — 3-tier motion speed preset
+- \`arm_led on|off\` — ESP32 onboard LED D2
+- \`arm_calibrate <joint> offset=0 min=20 max=160\` — per-joint offset & soft bounds
+- \`arm_interrupt [reason]\` — preempt active motion immediately
+- \`arm_estop\` / \`arm_resume\` / \`arm_stop\` — fail-safe emergency stop & recovery
+- \`arm_status\` — read live joint telemetry
+
+## External Camera2 & Flashlight Commands
+- \`torch on\` | \`torch off\` — toggle Android companion phone flashlight
+- \`snap [back|front] [maxWidth=1280] [quality=80]\` — capture one-shot JPEG snapshot
+- \`observe_arm [snap]\` — read joint angles (+ optional camera JPEG snapshot; also accepts \`snap=true camera=back\`)
+
+## Control Flow, Safety & Assertions
+- \`let x = 90\` / \`var name = value\` + \`{{var=default}}\` template substitution
+- \`sleep <ms>\`, \`wait_idle [timeoutMs]\`, \`checkpoint\`, \`log <msg>\`
+- \`if_angle <joint> <op> <deg>\` / \`if_estop\` / \`if_moving\` / \`if_torch\` ... \`else\` ... \`end\`
+- \`repeat <n>\` ... \`end\`, \`while_moving\` ... \`end\`, \`until_idle\` ... \`end\`, \`break\`
+- \`try\` ... \`catch\` ... \`end\`
+- \`assert_angle <joint> <expected> [tol=5]\`, \`assert_estop true|false\`
+
+## Safety Rules
+- Always keep external 5V/2A+ servo supply, 1000µF capacitor, and Common GND connected.
+- Flash ESP32 strictly via Micro-USB at offset \`0x0\` with external servo supply OFF.
+- Call \`arm_center_seq\` before attaching servo horns.
+`;
+
+export const MCP_RESOURCES = Object.freeze([
+  Object.freeze({
+    uri: 'omniarm://pinmap',
+    name: 'pinmap',
+    title: 'ESP32-WROOM-32 Hardware Pinmap & Safety Limits',
+    description: 'Locked 38-pin ESP32-WROOM-32 GPIO mapping for 4x TowerPro SG92R 180° servos, soft limits, preset poses, and power/capacitor rules.',
+    mimeType: 'application/json',
+  }),
+  Object.freeze({
+    uri: 'omniarm://features',
+    name: 'features',
+    title: 'OmniArm Verified Feature Catalog',
+    description: 'Live feature catalog from cli/src/commands/features.js covering robotics, camera/torch, OmniArmScript, MCP, Android, ESP32, and CI/CD.',
+    mimeType: 'application/json',
+  }),
+  Object.freeze({
+    uri: 'omniarm://status',
+    name: 'status',
+    title: 'Live Daemon Status & Connected Devices',
+    description: 'Real-time local daemon status and connected targets (returns structured offline payload when daemon is not running).',
+    mimeType: 'application/json',
+  }),
+  Object.freeze({
+    uri: 'omniarm://script-guide',
+    name: 'script-guide',
+    title: 'OmniArmScript DSL Quick Reference',
+    description: 'Concise markdown reference for OmniArmScript robotics + camera/torch commands, control flow, and safety assertions.',
+    mimeType: 'text/markdown',
+  }),
+]);
+
+const RESOURCE_BY_URI = new Map(MCP_RESOURCES.map((r) => [r.uri, r]));
+
+export const MCP_PROMPTS = Object.freeze([
+  Object.freeze({
+    name: 'calibrate-arm',
+    title: 'Calibrate 4-DOF Arm (1-by-1 90°)',
+    description: 'Step-by-step safe sequential 90° servo horn centering and optional wiring sweep verification walkthrough.',
+    arguments: Object.freeze([
+      Object.freeze({
+        name: 'target',
+        description: 'Optional arm target device ID, platform (sim|esp32), or name.',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'verifySweep',
+        description: 'Set to "true" to include arm_sweep_test after horn centering.',
+        required: false,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    name: 'pick-and-place',
+    title: 'Camera-Guided Pick and Place',
+    description: 'Closed-loop observe-with-camera → move → grip → place → verify robotics workflow prompt.',
+    arguments: Object.freeze([
+      Object.freeze({
+        name: 'object',
+        description: 'Object description to pick up and relocate.',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'torch',
+        description: 'Set to "true" to illuminate workspace with phone flashlight during observation.',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'targetArm',
+        description: 'Optional arm target ID or name.',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'targetCam',
+        description: 'Optional Android camera target ID or name.',
+        required: false,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    name: 'inspect-workspace',
+    title: 'Inspect Workspace with Phone Camera',
+    description: 'Turn phone flashlight ON (if dim), capture a Camera2 JPEG snapshot, inspect workspace & arm pose, then turn flashlight OFF.',
+    arguments: Object.freeze([
+      Object.freeze({
+        name: 'torch',
+        description: 'Set to "true" to enable flashlight before snapshot and turn it OFF afterward (default: "true").',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'camera',
+        description: 'Camera lens to use: "back" or "front" (default: "back").',
+        required: false,
+      }),
+      Object.freeze({
+        name: 'focus',
+        description: 'Optional inspection goal (e.g. "check claw clearance" or "locate target block").',
+        required: false,
+      }),
+    ]),
+  }),
+]);
+
+const PROMPT_BY_NAME = new Map(MCP_PROMPTS.map((p) => [p.name, p]));
+
+function rejectUnknownKeys(args, schema, toolName) {
+  if (!schema || schema.additionalProperties !== false || !schema.properties) return;
+  const allowed = schema.properties;
+  for (const key of Object.keys(args)) {
+    if (!Object.hasOwn(allowed, key)) {
+      throw new ProtocolError(
+        ERROR_CODES.ERR_INVALID_PAYLOAD,
+        `Unknown argument "${key}" for tool "${toolName}". Allowed keys: ${Object.keys(allowed).join(', ')}.`,
+      );
+    }
+  }
+}
+
+function buildPinmapPayload() {
+  return {
+    board: 'ESP32-WROOM-32 (38-Pin)',
+    servos: '4x TowerPro SG92R 180° positional (NEVER 360° continuous)',
+    pins: {
+      base: { gpio: DEFAULT_JOINT_PINS.base, label: 'D18', side: 'Right' },
+      shoulder: { gpio: DEFAULT_JOINT_PINS.shoulder, label: 'D19', side: 'Right' },
+      elbow: { gpio: DEFAULT_JOINT_PINS.elbow, label: 'D23', side: 'Right' },
+      claw: { gpio: DEFAULT_JOINT_PINS.claw, label: 'D25', side: 'Left' },
+      led: { gpio: 2, label: 'D2', side: 'Onboard' },
+    },
+    softLimits: DEFAULT_SOFT_LIMITS,
+    clawAngles: { open: CLAW_OPEN_ANGLE, close: CLAW_CLOSE_ANGLE },
+    defaultPoses: DEFAULT_POSES,
+    safetyRules: [
+      'Use strictly TowerPro SG92R 180° positional servos (never 360° continuous).',
+      'Always wire 1000µF electrolytic capacitor (+ long leg -> +5V, stripe - -> -).',
+      'Power servos from external 5V/2A+ supply with Common GND shared to ESP32.',
+      'Flash ESP32 strictly via Micro-USB at offset 0x0 with external servo supply OFF.',
+      'Engage E-STOP (arm_estop action="engage") immediately on unexpected mechanical bind.',
+    ],
+  };
+}
+
+function renderPromptMessages(name, rawArgs) {
+  const args = rawArgs === undefined ? {} : rawArgs;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'Prompt arguments must be an object.');
+  }
+  const prompt = PROMPT_BY_NAME.get(name);
+  if (!prompt) return null;
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v !== 'string') {
+      throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Prompt argument "${k}" must be a string.`);
+    }
+  }
+
+  switch (name) {
+    case 'calibrate-arm': {
+      const targetNote = args.target ? ` on target "${args.target}"` : '';
+      const sweepStep = args.verifySweep === 'true'
+        ? '\n5. Call `arm_sweep_test` to nudge each servo 1-by-1 and confirm physical motion matches D18 (BASE), D19 (SHOULDER), D23 (ELBOW), D25 (CLAW).'
+        : '\n5. Optionally call `arm_sweep_test` once horns are secured to confirm wiring order.';
+      return {
+        description: prompt.description,
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Guide me through safe 1-by-1 90° calibration of the OmniArm 4-DOF SG92R arm${targetNote}:`,
+                '1. Call `arm_status` to verify connectivity and confirm E-STOP is cleared (`estop: false`).',
+                '2. Read `omniarm://pinmap` to verify locked ESP32-WROOM-32 pins (BASE=D18, SHOULDER=D19, ELBOW=D23, CLAW=D25, LED=D2) and SG92R 180° soft limits.',
+                '3. Remind the user to keep external 5V/2A+ power + 1000µF capacitor + Common GND connected, with servo horns detached or clear of obstructions.',
+                '4. Call `arm_center_seq` (moves BASE → SHOULDER → ELBOW → CLAW sequentially to avoid brownout). Wait for `moving: false` via `arm_status`.',
+                sweepStep.trim(),
+                '6. Report final joint angles and confirm the arm is ready for normal motion.',
+              ].join('\n'),
+            },
+          },
+        ],
+      };
+    }
+
+    case 'pick-and-place': {
+      const obj = args.object || 'the target object';
+      const useTorch = args.torch === 'true';
+      const armTarget = args.targetArm ? ` (targetArm="${args.targetArm}")` : '';
+      const camTarget = args.targetCam ? ` (targetCam="${args.targetCam}")` : '';
+      return {
+        description: prompt.description,
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Execute a safe, camera-guided pick-and-place loop for ${obj}:`,
+                `1. Observe: ${useTorch ? 'call `camera_torch` (`on: true`), then ' : ''}call \`arm_observe\` (\`snap: true\`)${armTarget}${camTarget} to inspect current joint angles and workspace photo.`,
+                '2. Pre-position: move slowly (`arm_speed` = `slow` or `normal`) above the pick pose (`arm_grip` `open`, then `arm_move` or `arm_pose` `pick`). Use `interrupt: true` only if preempting stale motion.',
+                '3. Grip: call `arm_grip` (`state: "close"`), then verify with `arm_observe` (`snap: true`) before lifting.',
+                '4. Lift & Place: lift shoulder/elbow smoothly, rotate base to drop position (`arm_pose` `drop`), call `arm_grip` (`state: "open"`).',
+                `5. Verify & Clean up: call \`arm_observe\` (\`snap: true\`) to confirm placement, call \`arm_home\`,${useTorch ? ' and turn flashlight OFF via `camera_torch` (`on: false`).' : ' and report the final pose.'}`,
+                'Safety: if any unexpected bind or visual mismatch occurs, immediately call `arm_estop` (`action: "engage"`).',
+              ].join('\n'),
+            },
+          },
+        ],
+      };
+    }
+
+    case 'inspect-workspace': {
+      const useTorch = args.torch !== 'false';
+      const lens = args.camera === 'front' ? 'front' : 'back';
+      const focusLine = args.focus ? ` Focus specifically on: ${args.focus}.` : '';
+      return {
+        description: prompt.description,
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Inspect the OmniArm physical workspace using the companion Android phone camera (${lens} lens).${focusLine}`,
+                useTorch ? '1. Turn the workspace flashlight ON via `camera_torch` (`on: true`).' : '1. Skip flashlight activation (`torch=false`).',
+                `2. Call \`camera_snapshot\` (\`camera: "${lens}"\`, \`includeImage: true\`) alongside \`arm_status\` (or use \`arm_observe\` with \`snap: true\`).`,
+                '3. Analyze object positions, claw clearance, cable routing, and any obstructions relative to current joint angles.',
+                useTorch ? '4. Always turn the flashlight OFF via `camera_torch` (`on: false`) after inspection completes (even if an issue is spotted).' : '4. Report concise visual findings and recommended next arm move.',
+              ].join('\n'),
+            },
+          },
+        ],
+      };
+    }
+
+    default:
+      return null;
+  }
+}
 
 function sleep(ms, signal) {
   if (ms <= 0) return Promise.resolve();
@@ -1506,8 +2181,116 @@ function createMcpContext({
     };
   }
 
+  async function readResource(uri) {
+    if (!RESOURCE_BY_URI.has(uri)) {
+      return null;
+    }
+    switch (uri) {
+      case 'omniarm://pinmap':
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: 'application/json',
+              text: JSON.stringify(buildPinmapPayload(), null, 2),
+            },
+          ],
+          ttlMs: DEFAULT_CACHE_TTL_MS,
+          cacheScope: 'public',
+        };
+
+      case 'omniarm://features':
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: 'application/json',
+              text: JSON.stringify(getAllFeatures(), null, 2),
+            },
+          ],
+          ttlMs: DEFAULT_CACHE_TTL_MS,
+          cacheScope: 'public',
+        };
+
+      case 'omniarm://status': {
+        let payload;
+        try {
+          const res = await ipcCall({ action: 'daemon.status', timeoutMs: 3000 });
+          if (res?.ok) {
+            const st = res.data || {};
+            const devices = Array.isArray(st.connectedDevices)
+              ? st.connectedDevices
+              : (st.connectedDevice ? [st.connectedDevice] : []);
+            payload = {
+              ok: true,
+              offline: false,
+              daemonRunning: true,
+              ...st,
+              connectedDevices: devices,
+              checkedAt: new Date().toISOString(),
+            };
+          } else {
+            payload = {
+              ok: false,
+              offline: true,
+              daemonRunning: false,
+              connectedDevices: [],
+              error: res?.error || { code: ERROR_CODES.ERR_DAEMON_NOT_RUNNING, message: 'Daemon is not running.' },
+              hint: 'Start daemon with: omniarm serve --daemon --idle-timeout 3600',
+              checkedAt: new Date().toISOString(),
+            };
+          }
+        } catch (err) {
+          payload = {
+            ok: false,
+            offline: true,
+            daemonRunning: false,
+            connectedDevices: [],
+            error: {
+              code: err instanceof ProtocolError ? err.code : ERROR_CODES.ERR_DAEMON_NOT_RUNNING,
+              message: err?.message || 'Daemon unavailable.',
+            },
+            hint: 'Start daemon with: omniarm serve --daemon --idle-timeout 3600',
+            checkedAt: new Date().toISOString(),
+          };
+        }
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: 'application/json',
+              text: JSON.stringify(payload, null, 2),
+            },
+          ],
+          ttlMs: 0,
+          cacheScope: 'private',
+        };
+      }
+
+      case 'omniarm://script-guide':
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: 'text/markdown',
+              text: SCRIPT_GUIDE_MARKDOWN,
+            },
+          ],
+          ttlMs: DEFAULT_CACHE_TTL_MS,
+          cacheScope: 'public',
+        };
+
+      default:
+        return null;
+    }
+  }
+
   async function callTool(name, rawArgs, { signal } = {}) {
     const args = assertObjectArgs(rawArgs);
+    const toolDef = TOOL_BY_NAME.get(name);
+    if (toolDef) {
+      rejectUnknownKeys(args, toolDef.inputSchema, name);
+    }
 
     switch (name) {
       case 'omni_status': {
@@ -1545,7 +2328,7 @@ function createMcpContext({
         const maxElements = assertInt(args.maxElements, 'maxElements', { min: 1, max: 500 }) ?? 200;
         const format = args.format !== undefined ? assertString(args.format, 'format') : 'text';
         if (!OBSERVE_FORMATS.has(format)) {
-          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid format "${format}". Use text or json.`);
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid format "${format}". Use text, dense, or json.`);
         }
         const screenshot = args.screenshot !== undefined ? assertString(args.screenshot, 'screenshot') : 'none';
         if (!OBSERVE_SCREENSHOT_MODES.has(screenshot)) {
@@ -2083,32 +2866,203 @@ function createMcpContext({
         );
       }
 
-      case 'omni_draw': {
-        if (!Array.isArray(args.ops) || args.ops.length === 0) {
-          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'omni_draw requires non-empty "ops" array.');
-        }
-        const width = assertInt(args.width, 'width', { min: 1, max: 100000 }) ?? 1080;
-        const height = assertInt(args.height, 'height', { min: 1, max: 100000 }) ?? 2400;
-        const batchSize = assertInt(args.batchSize, 'batchSize', { min: 1, max: 10 }) ?? 8;
-        const gapMs = assertInt(args.gapMs, 'gapMs', { min: 0, max: 500 }) ?? 12;
-        const compiled = compileDrawBatch(args.ops, { width, height, batchSize, gapMs });
-        if (args.dryRun) {
-          return buildToolSuccess(
-            { ok: true, dryRun: true, opCount: compiled.opCount, strokeCount: compiled.strokeCount, totalPoints: compiled.totalPoints, batchCount: compiled.batchCount, estimatedMs: compiled.estimatedMs },
-            [`Draw dry-run: ${compiled.opCount} ops -> ${compiled.strokeCount} strokes (${compiled.batchCount} batches, est ~${(compiled.estimatedMs / 1000).toFixed(2)}s)`],
-          );
-        }
-        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 300000 }) ?? Math.max(DEFAULT_TIMEOUT_MS, compiled.estimatedMs + 15000);
-        const res = await dispatchChecked({
-          action: 'draw',
-          target: args.target,
-          params: { ops: args.ops, strokes: compiled.strokes, batchSize, gapMs, width, height },
-          timeoutMs,
-          signal,
-        });
+      case 'arm_status':
+      case 'arm_home':
+      case 'arm_center_seq':
+      case 'arm_sweep_test':
+      case 'arm_wave': {
+        const cmd = name.replace('_', '.');
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const params = args.interrupt !== undefined ? { interrupt: Boolean(args.interrupt) } : {};
+        const res = await dispatchChecked({ action: cmd, target: args.target, params, timeoutMs, signal });
+        const d = res.data || {};
         return buildToolSuccess(
-          { ok: true, strokeCount: compiled.strokeCount, batchCount: compiled.batchCount, ...(res.data || {}) },
-          [`Draw completed: ${compiled.strokeCount} strokes in ${compiled.batchCount} batch(es).`],
+          { ok: true, ...d },
+          [d.angles ? `Arm B${d.angles.base}° S${d.angles.shoulder}° E${d.angles.elbow}° C${d.angles.claw}° moving=${Boolean(d.moving)} estop=${Boolean(d.estop)}` : `${cmd} OK`],
+        );
+      }
+
+      case 'arm_move': {
+        const params = {};
+        for (const j of ['base', 'shoulder', 'elbow', 'claw']) {
+          if (args[j] !== undefined) params[j] = assertInt(args[j], j, { min: 0, max: 180 });
+        }
+        if (args.speed !== undefined) params.speed = assertInt(args.speed, 'speed', { min: 1, max: 100 });
+        if (args.interrupt !== undefined) params.interrupt = Boolean(args.interrupt);
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.move', target: args.target, params, timeoutMs, signal });
+        const d = res.data || {};
+        return buildToolSuccess({ ok: true, ...d }, [`Moved arm -> ${JSON.stringify(d.target || params)}`]);
+      }
+
+      case 'arm_grip': {
+        const params = {};
+        if (args.state !== undefined) {
+          const state = assertString(args.state, 'state');
+          if (state !== 'open' && state !== 'close') {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid claw state "${state}". Use open or close.`);
+          }
+          params.state = state;
+        }
+        if (args.angle !== undefined) params.angle = assertInt(args.angle, 'angle', { min: 0, max: 180 });
+        if (args.interrupt !== undefined) params.interrupt = Boolean(args.interrupt);
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.grip', target: args.target, params, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`Claw updated (${params.state ?? `${params.angle}°`})`]);
+      }
+
+      case 'arm_pose': {
+        const params = { name: assertString(args.name, 'name', { required: true, nonEmpty: true }) };
+        if (args.action !== undefined) {
+          const action = assertString(args.action, 'action');
+          if (action !== 'play' && action !== 'save') {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid pose action "${action}". Use play or save.`);
+          }
+          params.action = action;
+        }
+        if (args.angles !== undefined) {
+          if (!args.angles || typeof args.angles !== 'object' || Array.isArray(args.angles)) {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm_pose "angles" must be an object.');
+          }
+          const cleanAngles = {};
+          for (const [k, v] of Object.entries(args.angles)) {
+            if (!['base', 'shoulder', 'elbow', 'claw'].includes(k)) {
+              throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid joint "${k}" in angles.`);
+            }
+            cleanAngles[k] = assertInt(v, `angles.${k}`, { min: 0, max: 180 });
+          }
+          params.angles = cleanAngles;
+        }
+        if (args.interrupt !== undefined) params.interrupt = Boolean(args.interrupt);
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.pose', target: args.target, params, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`Pose "${params.name}" (${params.action || 'play'}) OK`]);
+      }
+
+      case 'arm_interrupt': {
+        const params = {};
+        if (args.reason !== undefined) params.reason = assertString(args.reason, 'reason');
+        if (args.nextCommand !== undefined) {
+          if (!args.nextCommand || typeof args.nextCommand !== 'object' || Array.isArray(args.nextCommand) || typeof args.nextCommand.command !== 'string') {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm_interrupt "nextCommand" must be an object with string "command".');
+          }
+          params.nextCommand = args.nextCommand;
+        }
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.interrupt', target: args.target, params, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, ['Preemptive arm interrupt sent.']);
+      }
+
+      case 'arm_estop': {
+        const action = args.action !== undefined ? assertString(args.action, 'action') : 'engage';
+        if (action !== 'engage' && action !== 'clear') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid E-STOP action "${action}". Use engage or clear.`);
+        }
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.estop', target: args.target, params: { action }, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`Arm E-STOP -> ${action}`]);
+      }
+
+      case 'arm_led': {
+        if (typeof args.on !== 'boolean') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm_led requires boolean "on".');
+        }
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.led', target: args.target, params: { on: args.on }, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`ESP32 LED -> ${args.on ? 'ON' : 'OFF'}`]);
+      }
+
+      case 'arm_speed': {
+        const level = assertString(args.level, 'level', { required: true });
+        if (level !== 'slow' && level !== 'normal' && level !== 'fast') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid speed level "${level}". Use slow, normal, or fast.`);
+        }
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'arm.speed', target: args.target, params: { level }, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`Arm speed -> ${level}`]);
+      }
+
+      case 'camera_torch': {
+        if (typeof args.on !== 'boolean') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'camera_torch requires boolean "on".');
+        }
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'camera.torch', target: args.target, params: { on: args.on }, timeoutMs, signal });
+        return buildToolSuccess({ ok: true, ...(res.data || {}) }, [`Phone torch -> ${args.on ? 'ON' : 'OFF'}`]);
+      }
+
+      case 'camera_status': {
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 30000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'camera.status', target: args.target, params: {}, timeoutMs, signal });
+        const d = res.data || {};
+        return buildToolSuccess({ ok: true, ...d }, [`Torch=${Boolean(d.torchOn)} Flash=${Boolean(d.hasFlashlight)} Camera=${Boolean(d.cameraGranted)}`]);
+      }
+
+      case 'camera_snapshot': {
+        const camera = args.camera !== undefined ? assertString(args.camera, 'camera') : 'back';
+        if (camera !== 'back' && camera !== 'front') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid camera "${camera}". Use back or front.`);
+        }
+        const maxWidth = assertInt(args.maxWidth, 'maxWidth', { min: 160, max: 1920 }) ?? 1280;
+        const quality = assertInt(args.quality, 'quality', { min: 10, max: 100 }) ?? 80;
+        const includeImage = args.includeImage !== undefined ? Boolean(args.includeImage) : true;
+        const params = { camera, maxWidth, quality, ...(args.torch !== undefined ? { torch: Boolean(args.torch) } : {}) };
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 60000 }) ?? DEFAULT_TIMEOUT_MS;
+        const res = await dispatchChecked({ action: 'camera.snapshot', target: args.target, params, timeoutMs, signal });
+        if (!res.binary || res.binary.length === 0) {
+          throw new ProtocolError(ERROR_CODES.ERR_INTERNAL, 'Device returned empty camera snapshot payload.');
+        }
+        const outDir = resolveOutDir(args.outDir || defaultOutDir, DEFAULT_SCREENSHOT_DIR);
+        await fs.mkdir(outDir, { recursive: true });
+        const baseName = args.name !== undefined ? sanitizeFileBase(args.name) : `cam_${timestampSlug()}`;
+        const imgPath = path.join(outDir, `${baseName}.jpg`);
+        await fs.writeFile(imgPath, res.binary);
+        const imageBlock = includeImage
+          ? { type: 'image', data: res.binary.toString('base64'), mimeType: 'image/jpeg' }
+          : null;
+        return buildToolSuccess(
+          { ok: true, imagePath: imgPath, bytes: res.binary.length, width: res.data?.width ?? null, height: res.data?.height ?? null, camera, torchOn: res.data?.torchOn ?? null },
+          [`Camera snapshot saved: ${imgPath} (${res.data?.width ?? '?'}x${res.data?.height ?? '?'}, ${res.binary.length} bytes)`],
+          imageBlock,
+        );
+      }
+
+      case 'arm_observe': {
+        const timeoutMs = assertInt(args.timeoutMs, 'timeoutMs', { min: 100, max: 60000 }) ?? DEFAULT_TIMEOUT_MS;
+        const armRes = await dispatchChecked({ action: 'arm.status', target: args.targetArm, params: {}, timeoutMs, signal });
+        let snapshot = null;
+        let imageBlock = null;
+        if (args.snap) {
+          const camera = args.camera !== undefined ? assertString(args.camera, 'camera') : 'back';
+          if (camera !== 'back' && camera !== 'front') {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid camera "${camera}". Use back or front.`);
+          }
+          const maxWidth = assertInt(args.maxWidth, 'maxWidth', { min: 160, max: 1920 }) ?? 1280;
+          const quality = assertInt(args.quality, 'quality', { min: 10, max: 100 }) ?? 80;
+          const camRes = await dispatchChecked({
+            action: 'camera.snapshot',
+            target: args.targetCam,
+            params: { camera, maxWidth, quality, ...(args.torch !== undefined ? { torch: Boolean(args.torch) } : {}) },
+            timeoutMs,
+            signal,
+          });
+          if (camRes.binary?.length) {
+            const outDir = resolveOutDir(args.outDir || defaultOutDir, DEFAULT_SCREENSHOT_DIR);
+            await fs.mkdir(outDir, { recursive: true });
+            const imgPath = path.join(outDir, `cam_${timestampSlug()}.jpg`);
+            await fs.writeFile(imgPath, camRes.binary);
+            snapshot = { imagePath: imgPath, bytes: camRes.binary.length, width: camRes.data?.width ?? null, height: camRes.data?.height ?? null, camera };
+            imageBlock = { type: 'image', data: camRes.binary.toString('base64'), mimeType: 'image/jpeg' };
+          }
+        }
+        const arm = armRes.data || {};
+        return buildToolSuccess(
+          { ok: true, arm, ...(snapshot ? { snapshot } : {}) },
+          [
+            arm.angles ? `Arm B${arm.angles.base}° S${arm.angles.shoulder}° E${arm.angles.elbow}° C${arm.angles.claw}°` : 'Arm status OK',
+            ...(snapshot ? [`Photo: ${snapshot.imagePath} (${snapshot.bytes} bytes)`] : []),
+          ],
+          imageBlock,
         );
       }
 
@@ -2223,7 +3177,7 @@ function createMcpContext({
     }
   }
 
-  return { callTool };
+  return { callTool, readResource };
 }
 
 function negotiateProtocolVersion(requested) {
@@ -2234,12 +3188,31 @@ function negotiateProtocolVersion(requested) {
 }
 
 /**
- * Creates a reusable JSON-RPC 2.0 MCP message handler (useful for both stdio transport and unit tests).
+ * Creates a reusable JSON-RPC 2.0 MCP message handler supporting both:
+ *  - 2026-07-28 stateless mode (`server/discover`, per-request `_meta`, `-32022`, cache hints)
+ *  - <=2025-11-25 legacy handshake mode (`initialize`, `notifications/initialized`, `ping`, `logging/setLevel`)
  */
 export function createMcpMessageHandler(options = {}) {
+  const { onNotification = null, stderr = null } = options;
   const ctx = createMcpContext(options);
   const inFlight = new Map();
   let initialized = false;
+  let logLevel = null; // Activated explicitly via logging/setLevel or per-request _meta logLevel.
+
+  const emitLog = (level, data, logger = 'omniarm-mcp', effectiveLevel = logLevel) => {
+    if (!effectiveLevel || !LOG_LEVEL_SET.has(level)) return;
+    if (LOG_LEVEL_SEVERITY[level] < LOG_LEVEL_SEVERITY[effectiveLevel]) return;
+    if (typeof onNotification === 'function') {
+      onNotification({
+        jsonrpc: '2.0',
+        method: 'notifications/message',
+        params: { level, logger, data },
+      });
+    }
+    if (stderr && typeof stderr.write === 'function') {
+      stderr.write(`[omniarm-mcp:${level}] ${typeof data === 'string' ? data : JSON.stringify(data)}\n`);
+    }
+  };
 
   async function handleMessage(msg) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -2267,8 +3240,62 @@ export function createMcpMessageHandler(options = {}) {
       return null;
     }
 
+    // 2026-07-28 per-request _meta validation (stateless mode)
+    let reqLogLevel = logLevel;
+    const meta = params && typeof params === 'object' && !Array.isArray(params) ? params._meta : null;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+      if (Object.hasOwn(meta, META_PROTOCOL_VERSION)) {
+        const reqVersion = meta[META_PROTOCOL_VERSION];
+        if (typeof reqVersion !== 'string' || !SUPPORTED_PROTOCOL_VERSIONS.includes(reqVersion)) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: JSONRPC_ERRORS.UNSUPPORTED_PROTOCOL_VERSION,
+              message: `Unsupported protocol version: ${String(reqVersion)}`,
+              data: {
+                requested: reqVersion,
+                supported: [...SUPPORTED_PROTOCOL_VERSIONS],
+              },
+            },
+          };
+        }
+      }
+      if (Object.hasOwn(meta, META_LOG_LEVEL)) {
+        const candidate = meta[META_LOG_LEVEL];
+        if (typeof candidate !== 'string' || !LOG_LEVEL_SET.has(candidate)) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: JSONRPC_ERRORS.INVALID_PARAMS,
+              message: `Invalid log level in _meta: ${String(candidate)}. Expected one of: ${LOG_LEVELS.join(', ')}`,
+            },
+          };
+        }
+        reqLogLevel = candidate;
+      }
+    }
+
     try {
       switch (method) {
+        case 'server/discover':
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              resultType: 'complete',
+              supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+              capabilities: SERVER_CAPABILITIES,
+              instructions: SERVER_INSTRUCTIONS,
+              ttlMs: DEFAULT_CACHE_TTL_MS,
+              cacheScope: 'public',
+              _meta: {
+                [META_SERVER_INFO]: SERVER_INFO,
+              },
+            },
+          };
+
         case 'initialize': {
           const protocolVersion = negotiateProtocolVersion(params?.protocolVersion);
           return {
@@ -2276,13 +3303,8 @@ export function createMcpMessageHandler(options = {}) {
             id,
             result: {
               protocolVersion,
-              capabilities: {
-                tools: {},
-              },
-              serverInfo: {
-                name: 'omniarm-mcp',
-                version: VERSION,
-              },
+              capabilities: SERVER_CAPABILITIES,
+              serverInfo: SERVER_INFO,
               instructions: SERVER_INSTRUCTIONS,
             },
           };
@@ -2292,7 +3314,15 @@ export function createMcpMessageHandler(options = {}) {
           return { jsonrpc: '2.0', id, result: {} };
 
         case 'tools/list':
-          return { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              tools: MCP_TOOLS,
+              ttlMs: DEFAULT_CACHE_TTL_MS,
+              cacheScope: 'public',
+            },
+          };
 
         case 'tools/call': {
           const toolName = params?.name;
@@ -2306,16 +3336,111 @@ export function createMcpMessageHandler(options = {}) {
               },
             };
           }
+          emitLog('debug', { event: 'tools/call', name: toolName }, 'omniarm-mcp', reqLogLevel);
           const controller = new AbortController();
           inFlight.set(id, controller);
           try {
             const result = await ctx.callTool(toolName, params?.arguments, { signal: controller.signal });
             return { jsonrpc: '2.0', id, result };
           } catch (err) {
+            emitLog('warning', { event: 'tools/error', name: toolName, message: err?.message || String(err) }, 'omniarm-mcp', reqLogLevel);
             return { jsonrpc: '2.0', id, result: buildToolError(err) };
           } finally {
             inFlight.delete(id);
           }
+        }
+
+        case 'resources/list':
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              resources: MCP_RESOURCES,
+              ttlMs: DEFAULT_CACHE_TTL_MS,
+              cacheScope: 'public',
+            },
+          };
+
+        case 'resources/read': {
+          const uri = params?.uri;
+          if (typeof uri !== 'string' || uri.trim().length === 0) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: JSONRPC_ERRORS.INVALID_PARAMS,
+                message: 'resources/read requires non-empty string "uri".',
+              },
+            };
+          }
+          const resourceResult = await ctx.readResource(uri);
+          if (!resourceResult) {
+            // 2026-07-28 spec aligns missing resource errors to JSON-RPC -32602 (Invalid params).
+            return {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: JSONRPC_ERRORS.INVALID_PARAMS,
+                message: `Resource not found: ${uri}`,
+              },
+            };
+          }
+          return { jsonrpc: '2.0', id, result: resourceResult };
+        }
+
+        case 'prompts/list':
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              prompts: MCP_PROMPTS,
+              ttlMs: DEFAULT_CACHE_TTL_MS,
+              cacheScope: 'public',
+            },
+          };
+
+        case 'prompts/get': {
+          const promptName = params?.name;
+          if (typeof promptName !== 'string' || !PROMPT_BY_NAME.has(promptName)) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: JSONRPC_ERRORS.INVALID_PARAMS,
+                message: `Unknown prompt: ${String(promptName)}`,
+              },
+            };
+          }
+          try {
+            const promptResult = renderPromptMessages(promptName, params?.arguments);
+            return { jsonrpc: '2.0', id, result: promptResult };
+          } catch (err) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: JSONRPC_ERRORS.INVALID_PARAMS,
+                message: err?.message || 'Invalid prompt arguments.',
+              },
+            };
+          }
+        }
+
+        case 'logging/setLevel': {
+          const level = params?.level;
+          if (typeof level !== 'string' || !LOG_LEVEL_SET.has(level)) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: JSONRPC_ERRORS.INVALID_PARAMS,
+                message: `Invalid log level: ${String(level)}. Expected one of: ${LOG_LEVELS.join(', ')}`,
+              },
+            };
+          }
+          logLevel = level;
+          emitLog('info', `Log level set to ${level}`, 'omniarm-mcp', logLevel);
+          return { jsonrpc: '2.0', id, result: {} };
         }
 
         default:
@@ -2343,6 +3468,7 @@ export function createMcpMessageHandler(options = {}) {
   return {
     handleMessage,
     isInitialized: () => initialized,
+    getLogLevel: () => logLevel,
     cancelAll: () => {
       for (const c of inFlight.values()) c.abort();
       inFlight.clear();
@@ -2360,15 +3486,19 @@ export function startMcpStdioServer({
   stderr = process.stderr,
   ...options
 } = {}) {
-  const handler = createMcpMessageHandler(options);
-  let buffer = '';
   let closed = false;
-  let activeCount = 0;
-
   const writeResponse = (obj) => {
     if (closed || !obj) return;
     output.write(`${JSON.stringify(obj)}\n`);
   };
+
+  const handler = createMcpMessageHandler({
+    ...options,
+    stderr,
+    onNotification: (notif) => writeResponse(notif),
+  });
+  let buffer = '';
+  let activeCount = 0;
 
   const inFlightPromises = new Set();
 

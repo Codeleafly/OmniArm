@@ -1,6 +1,7 @@
-# Keep kotlinx.serialization serializers & models
--keepattributes *Annotation*, InnerClasses
+# Keep kotlinx.serialization serializers & models (R8 full-mode safe)
+-keepattributes *Annotation*, InnerClasses, Signature, RuntimeVisibleAnnotations
 -dontnote kotlinx.serialization.SerializationKt
+-keep class dev.omniarm.app.protocol.** { *; }
 -keep,includedescriptorclasses class dev.omniarm.app.protocol.**$$serializer { *; }
 -keepclassmembers class dev.omniarm.app.protocol.** {
     *** Companion;

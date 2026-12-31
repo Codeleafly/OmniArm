@@ -129,7 +129,7 @@ export function formatTimestampSlug(date = new Date()) {
 
 export function sanitizeBaseName(name) {
   const cleaned = String(name)
-    .replace(/\.(png|json|wav)$/i, '')
+    .replace(/\.(png|jpg|jpeg|json|wav)$/i, '')
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .replace(/^\.+/, '');
   if (!cleaned) {

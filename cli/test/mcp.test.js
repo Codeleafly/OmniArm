@@ -15,7 +15,13 @@ import {
 } from '../src/commands/macros.js';
 import {
   LATEST_PROTOCOL_VERSION,
+  LOG_LEVELS,
+  MCP_PROMPTS,
+  MCP_RESOURCES,
   MCP_TOOLS,
+  SERVER_CAPABILITIES,
+  SERVER_INFO,
+  SUPPORTED_PROTOCOL_VERSIONS,
   createMcpMessageHandler,
 } from '../src/mcp/server.js';
 import { ERROR_CODES } from '../src/protocol/schema.js';
@@ -71,7 +77,7 @@ test('omniarm-mcp --help and --version exit cleanly', async () => {
   assert.equal(help.stderr, '');
 
   const ver = await execFileAsync(process.execPath, [MCP_BIN, '--version']);
-  assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+$/);
+  assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$/);
 });
 
 test('stdio JSON-RPC lifecycle: initialize, initialized, ping, tools/list, error handling, zero stdout pollution', async () => {
@@ -115,25 +121,37 @@ test('stdio JSON-RPC lifecycle: initialize, initialized, ping, tools/list, error
     const msgs = lines.map((l) => JSON.parse(l));
     const byId = new Map(msgs.map((m) => [m.id, m]));
 
-    // 1: initialize
+    // 1: initialize (client requested 2025-11-25 -> server negotiates 2025-11-25 cleanly)
     const init = byId.get(1);
-    assert.equal(init.result.protocolVersion, LATEST_PROTOCOL_VERSION);
-    assert.deepEqual(init.result.capabilities, { tools: {} });
+    assert.equal(init.result.protocolVersion, '2025-11-25');
+    assert.deepEqual(init.result.capabilities, {
+      tools: { listChanged: false },
+      resources: { listChanged: false },
+      prompts: { listChanged: false },
+      logging: {},
+    });
     assert.equal(init.result.serverInfo.name, 'omniarm-mcp');
+    assert.equal(init.result.serverInfo.title, 'OmniArm MCP Server');
+    assert.ok(typeof init.result.serverInfo.description === 'string' && init.result.serverInfo.description.length > 10);
     assert.ok(typeof init.result.instructions === 'string' && init.result.instructions.length > 20);
+    assert.equal(init.result.instructions.includes('CAPTCHA'), false);
 
     // 2: ping
     assert.deepEqual(byId.get(2).result, {});
 
     // 3: tools/list
     const tools = byId.get(3).result.tools;
-    assert.equal(tools.length, 24);
+    assert.equal(tools.length, 39);
     const expectedNames = [
       'omni_status', 'omni_devices', 'omni_observe', 'omni_tap', 'omni_click',
       'omni_type', 'omni_key', 'omni_scroll', 'omni_swipe', 'omni_launch',
       'omni_open_url', 'omni_workflow', 'omni_wait_for', 'omni_screenshot',
       'omni_action_status', 'omni_screen_keep_awake', 'omni_clipboard', 'omni_device_info',
-      'omni_script', 'omni_draw', 'omni_form', 'omni_region', 'omni_highlight', 'omni_query',
+      'omni_script', 'omni_form', 'omni_region', 'omni_highlight', 'omni_query',
+      'arm_status', 'arm_move', 'arm_home', 'arm_center_seq', 'arm_sweep_test',
+      'arm_wave', 'arm_grip', 'arm_pose', 'arm_interrupt', 'arm_estop',
+      'arm_led', 'arm_speed', 'arm_observe',
+      'camera_torch', 'camera_snapshot', 'camera_status',
     ];
     for (const n of expectedNames) {
       const tool = tools.find((t) => t.name === n);
@@ -471,7 +489,7 @@ test('CLI help reflects --observe on key/scroll/swipe/drag/launch/open-url and m
   assert.match(wf.stdout, /--list-macros/);
   assert.match(wf.stdout, /--delete-macro/);
 
-  assert.equal(MCP_TOOLS.length, 24);
+  assert.equal(MCP_TOOLS.length, 39);
 });
 
 test('omni_workflow includes failed step error details and finalObserve snapshot text', async () => {
@@ -714,6 +732,298 @@ test('MCP omni_key BACK retries transient empty UI frames instead of returning e
     assert.equal(res.result.structuredContent.observation.elementCount, 1);
     assert.match(res.result.content[0].text, /Saved note/);
     assert.ok(obsCalls >= 3, `expected at least 3 observe polls, got ${obsCalls}`);
+  } finally {
+    await fs.rm(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('2026-07-28 MCP: server/discover, _meta version validation (-32022), cache hints, and zero omni_draw', async () => {
+  assert.equal(LATEST_PROTOCOL_VERSION, '2026-07-28');
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes('2026-07-28'));
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes('2025-11-25'));
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes('2025-06-18'));
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes('2025-03-26'));
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes('2024-11-05'));
+  assert.equal(MCP_TOOLS.some((t) => t.name === 'omni_draw'), false);
+
+  const handler = createMcpMessageHandler();
+
+  const disc = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 'disc-1',
+    method: 'server/discover',
+    params: {
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': {},
+      },
+    },
+  });
+  assert.equal(disc.result.resultType, 'complete');
+  assert.deepEqual(disc.result.supportedVersions, [...SUPPORTED_PROTOCOL_VERSIONS]);
+  assert.deepEqual(disc.result.capabilities, SERVER_CAPABILITIES);
+  assert.deepEqual(disc.result._meta['io.modelcontextprotocol/serverInfo'], SERVER_INFO);
+  assert.equal(disc.result.cacheScope, 'public');
+  assert.ok(disc.result.ttlMs > 0);
+
+  // Unsupported _meta protocolVersion -> JSON-RPC -32022
+  const badVer = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 'bad-ver',
+    method: 'tools/list',
+    params: {
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': '1999-01-01',
+      },
+    },
+  });
+  assert.equal(badVer.error.code, -32022);
+  assert.deepEqual(badVer.error.data.supported, [...SUPPORTED_PROTOCOL_VERSIONS]);
+
+  // tools/list returns cache hints + strict outputSchema/annotations
+  const listRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 'tl-1',
+    method: 'tools/list',
+  });
+  assert.equal(listRes.result.cacheScope, 'public');
+  assert.ok(listRes.result.ttlMs > 0);
+  const armMove = listRes.result.tools.find((t) => t.name === 'arm_move');
+  assert.ok(armMove.outputSchema.properties.angles);
+  assert.equal(armMove.inputSchema.additionalProperties, false);
+});
+
+test('2026 MCP resources: list & read all 4 URIs, offline status safe, unknown URI -> -32602', async () => {
+  const handler = createMcpMessageHandler({
+    ipcSend: async () => ({
+      ok: false,
+      error: { code: ERROR_CODES.ERR_DAEMON_NOT_RUNNING, message: 'Daemon not running.' },
+    }),
+  });
+
+  const list = await handler.handleMessage({ jsonrpc: '2.0', id: 1, method: 'resources/list' });
+  assert.equal(list.result.resources.length, 4);
+  assert.equal(list.result.cacheScope, 'public');
+  const uris = list.result.resources.map((r) => r.uri);
+  assert.deepEqual(uris, [
+    'omniarm://pinmap',
+    'omniarm://features',
+    'omniarm://status',
+    'omniarm://script-guide',
+  ]);
+  assert.equal(MCP_RESOURCES.length, 4);
+
+  // 1. pinmap
+  const pinmapRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'resources/read',
+    params: { uri: 'omniarm://pinmap' },
+  });
+  assert.equal(pinmapRes.result.cacheScope, 'public');
+  const pinmap = JSON.parse(pinmapRes.result.contents[0].text);
+  assert.equal(pinmap.pins.base.gpio, 18);
+  assert.equal(pinmap.pins.shoulder.gpio, 19);
+  assert.equal(pinmap.pins.elbow.gpio, 23);
+  assert.equal(pinmap.pins.claw.gpio, 25);
+  assert.equal(pinmap.pins.led.gpio, 2);
+  assert.match(pinmap.servos, /SG92R 180/);
+
+  // 2. features (71 verified features)
+  const featRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'resources/read',
+    params: { uri: 'omniarm://features' },
+  });
+  const feat = JSON.parse(featRes.result.contents[0].text);
+  assert.equal(feat.totalFeatures, 71);
+  assert.equal(feat.features.length, 71);
+
+  // 3. status (offline safe, ttlMs=0, private cache)
+  const statusRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'resources/read',
+    params: { uri: 'omniarm://status' },
+  });
+  assert.equal(statusRes.result.ttlMs, 0);
+  assert.equal(statusRes.result.cacheScope, 'private');
+  const status = JSON.parse(statusRes.result.contents[0].text);
+  assert.equal(status.ok, false);
+  assert.equal(status.offline, true);
+  assert.equal(status.daemonRunning, false);
+
+  // 4. script-guide (markdown, zero draw.js tool bloat)
+  const guideRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 5,
+    method: 'resources/read',
+    params: { uri: 'omniarm://script-guide' },
+  });
+  assert.equal(guideRes.result.contents[0].mimeType, 'text/markdown');
+  assert.match(guideRes.result.contents[0].text, /arm_center_seq/);
+  assert.match(guideRes.result.contents[0].text, /torch on/);
+  assert.equal(guideRes.result.contents[0].text.includes('omni_draw'), false);
+
+  // Unknown URI -> JSON-RPC -32602 per 2026-07-28 spec
+  const missing = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'resources/read',
+    params: { uri: 'omniarm://does-not-exist' },
+  });
+  assert.equal(missing.error.code, -32602);
+});
+
+test('2026 MCP prompts: list & get all 3 prompts, unknown/invalid -> -32602', async () => {
+  const handler = createMcpMessageHandler();
+  const list = await handler.handleMessage({ jsonrpc: '2.0', id: 1, method: 'prompts/list' });
+  assert.equal(list.result.prompts.length, 3);
+  assert.equal(MCP_PROMPTS.length, 3);
+  assert.deepEqual(
+    list.result.prompts.map((p) => p.name),
+    ['calibrate-arm', 'pick-and-place', 'inspect-workspace'],
+  );
+
+  const cal = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'prompts/get',
+    params: { name: 'calibrate-arm', arguments: { verifySweep: 'true', target: 'sim-1' } },
+  });
+  assert.match(cal.result.messages[0].content.text, /arm_center_seq/);
+  assert.match(cal.result.messages[0].content.text, /arm_sweep_test/);
+  assert.match(cal.result.messages[0].content.text, /sim-1/);
+
+  const pick = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'prompts/get',
+    params: { name: 'pick-and-place', arguments: { object: 'red cube', torch: 'true' } },
+  });
+  assert.match(pick.result.messages[0].content.text, /red cube/);
+  assert.match(pick.result.messages[0].content.text, /camera_torch/);
+  assert.match(pick.result.messages[0].content.text, /arm_observe/);
+
+  const insp = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'prompts/get',
+    params: { name: 'inspect-workspace', arguments: { torch: 'true', camera: 'back' } },
+  });
+  assert.match(insp.result.messages[0].content.text, /camera_snapshot/);
+  assert.match(insp.result.messages[0].content.text, /ON/);
+  assert.match(insp.result.messages[0].content.text, /OFF/);
+
+  const unknown = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 5,
+    method: 'prompts/get',
+    params: { name: 'missing-prompt' },
+  });
+  assert.equal(unknown.error.code, -32602);
+
+  const badArg = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'prompts/get',
+    params: { name: 'calibrate-arm', arguments: { verifySweep: true } },
+  });
+  assert.equal(badArg.error.code, -32602);
+});
+
+test('2026 MCP logging/setLevel emits notifications/message & strict tool arg rejection + camera_snapshot image block', async () => {
+  const tmpHome = await makeTempDir();
+  const notifs = [];
+  const stderrChunks = [];
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  const handler = createMcpMessageHandler({
+    stateDir: tmpHome,
+    defaultOutDir: path.join(tmpHome, 'snaps'),
+    onNotification: (n) => notifs.push(n),
+    stderr: { write: (s) => stderrChunks.push(s) },
+    ipcSend: async (req) => {
+      if (req.action === 'camera.snapshot') {
+        return {
+          ok: true,
+          data: { width: 640, height: 480, torchOn: true },
+          binary: fakeJpeg,
+          binaryMeta: { mime: 'image/jpeg' },
+        };
+      }
+      if (req.action === 'arm.move') {
+        return { ok: true, data: { target: req.params, angles: { base: 90, shoulder: 90, elbow: 90, claw: 90 } } };
+      }
+      return { ok: false, error: { code: ERROR_CODES.ERR_INTERNAL, message: 'unexpected' } };
+    },
+  });
+
+  try {
+    assert.ok(LOG_LEVELS.includes('debug'));
+    const badLvl = await handler.handleMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'logging/setLevel',
+      params: { level: 'verbose' },
+    });
+    assert.equal(badLvl.error.code, -32602);
+
+    const okLvl = await handler.handleMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'logging/setLevel',
+      params: { level: 'debug' },
+    });
+    assert.deepEqual(okLvl.result, {});
+    assert.equal(handler.getLogLevel(), 'debug');
+    assert.equal(notifs[0].method, 'notifications/message');
+    assert.equal(notifs[0].params.level, 'info');
+
+    // Strict inputSchema rejects unknown keys
+    const extraKey = await handler.handleMessage({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'arm_move', arguments: { base: 90, hackKey: 123 } },
+    });
+    assert.equal(extraKey.result.isError, true);
+    assert.equal(extraKey.result.structuredContent.ok, false);
+    assert.equal(extraKey.result.structuredContent.error.code, ERROR_CODES.ERR_INVALID_PAYLOAD);
+
+    // camera_snapshot returns MCP image block + structuredContent
+    const snap = await handler.handleMessage({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'camera_snapshot', arguments: { camera: 'back', maxWidth: 640, quality: 75, torch: true } },
+    });
+    assert.equal(snap.result.isError, false);
+    assert.equal(snap.result.structuredContent.ok, true);
+    assert.equal(snap.result.structuredContent.width, 640);
+    assert.equal(snap.result.structuredContent.height, 480);
+    assert.equal(snap.result.structuredContent.torchOn, true);
+    const img = snap.result.content.find((c) => c.type === 'image');
+    assert.ok(img);
+    assert.equal(img.mimeType, 'image/jpeg');
+    assert.equal(img.data, fakeJpeg.toString('base64'));
+    await fs.access(snap.result.structuredContent.imagePath);
+
+    // Stdio test: logging/setLevel notification on stdout is valid JSON-RPC (no plain text pollution)
+    const stdio = await sendStdioRequests(
+      [
+        { jsonrpc: '2.0', id: 1, method: 'server/discover' },
+        { jsonrpc: '2.0', id: 2, method: 'logging/setLevel', params: { level: 'debug' } },
+        { jsonrpc: '2.0', id: 3, method: 'resources/list' },
+      ],
+      { OMNIARM_HOME: tmpHome },
+    );
+    assert.equal(stdio.code, 0);
+    const parsedLines = stdio.stdout.trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(parsedLines.every((m) => m.jsonrpc === '2.0'));
+    assert.ok(parsedLines.some((m) => m.method === 'notifications/message'));
+    assert.match(stdio.stderr, /Log level set to debug/);
   } finally {
     await fs.rm(tmpHome, { recursive: true, force: true });
   }

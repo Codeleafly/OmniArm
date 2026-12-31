@@ -8,7 +8,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_TIMEOUT_MS } from '../config.js';
 import { sendIpcCommand } from '../ipc/client.js';
-import { compileDrawBatch } from '../engine/draw.js';
 import { executeOmniScript, historyToOmniScript, lintOmniScript } from '../engine/omniscript.js';
 import { extractTableRows, queryElements } from '../protocol/observe-utils.js';
 import { ERROR_CODES, ProtocolError } from '../protocol/schema.js';
@@ -32,7 +31,7 @@ import {
 
 export const SCRIPT_HELP = `Usage: omniarm script (--file <path> | --code <text> | --run <name> | --save <name> | --list | --show <name> | --delete <name> | --export <name> --out <file> | --import <name> --in <file>) [options]
 
-Run, lint, profile, and manage flat zero-AST OmniScript micro-DSL automation scripts.
+Run, lint, profile, and manage pure robotics + camera/torch OmniArmScript (.omni) scripts.
 
 Options:
   --file <path>         Load script from a .omni file
@@ -49,26 +48,6 @@ Options:
   --profile             Include per-step timing breakdown & slowest step bottleneck
   --target <dev>        Target device ID, platform, or name
   --timeout <ms>        Per-command timeout in ms
-  --json                Output structured JSON
-  -h, --help            Show this help message
-`;
-
-export const DRAW_HELP = `Usage: omniarm draw (--ops '<json>' | --ops-file <path>) [options]
-
-Execute high-speed native batched drawing/painting strokes with zero LLM round-trip per stroke.
-Primitives: line, polyline, rect, fill_rect, triangle, polygon, fill_poly, circle, fill_circle,
-ellipse, arc, bezier, cross, star, dot, scatter_dots, grid, spiral, svg_path, stroke_batch.
-
-Options:
-  --ops '<json>'        Inline JSON draw op object or array of draw ops
-  --ops-file <path>     JSON file containing draw op array
-  --width <px>          Canvas width override (for % / normalized coords)
-  --height <px>         Canvas height override (for % / normalized coords)
-  --batch-size <1..10>  Strokes per native gesture batch (default: 8)
-  --gap-ms <0..500>     Delay between batches in ms (default: 12)
-  --dry-run             Compile strokes & print cost estimate without touching device
-  --target <dev>        Target device ID, platform, or name
-  --timeout <ms>        Command timeout in ms
   --json                Output structured JSON
   -h, --help            Show this help message
 `;
@@ -227,76 +206,6 @@ export async function runScriptCommand(args) {
   }
   for (const log of result.logs) lines.push(`[L${log.line}] ${log.message}`);
   printResult({ json: values.json, data: result, lines });
-}
-
-export async function runDrawCommand(args) {
-  const { values } = parseCommandArgs(args, {
-    ops: { type: 'string' },
-    'ops-file': { type: 'string' },
-    width: { type: 'string' },
-    height: { type: 'string' },
-    'batch-size': { type: 'string', default: '8' },
-    'gap-ms': { type: 'string', default: '12' },
-    'dry-run': { type: 'boolean', default: false },
-  });
-
-  if (values.help) {
-    process.stdout.write(DRAW_HELP);
-    return;
-  }
-
-  let rawOps;
-  if (values['ops-file']) {
-    rawOps = JSON.parse(await fs.readFile(path.resolve(values['ops-file']), 'utf8'));
-  } else if (values.ops) {
-    rawOps = parseJsonOpt(values.ops, 'ops');
-  } else {
-    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'Provide --ops or --ops-file.');
-  }
-  const ops = Array.isArray(rawOps) ? rawOps : [rawOps];
-  const width = values.width ? parseIntOpt(values.width, 'width', { min: 1, max: 100_000 }) : 1080;
-  const height = values.height ? parseIntOpt(values.height, 'height', { min: 1, max: 100_000 }) : 2400;
-  const batchSize = parseIntOpt(values['batch-size'], 'batch-size', { min: 1, max: 10 });
-  const gapMs = parseIntOpt(values['gap-ms'], 'gap-ms', { min: 0, max: 500 });
-
-  const compiled = compileDrawBatch(ops, { width, height, batchSize, gapMs });
-  if (values['dry-run']) {
-    printResult({
-      json: values.json,
-      data: {
-        ok: true,
-        dryRun: true,
-        opCount: compiled.opCount,
-        strokeCount: compiled.strokeCount,
-        totalPoints: compiled.totalPoints,
-        batchCount: compiled.batchCount,
-        estimatedMs: compiled.estimatedMs,
-      },
-      lines: [
-        `Draw dry-run: ${compiled.opCount} ops -> ${compiled.strokeCount} strokes (${compiled.totalPoints} pts, ${compiled.batchCount} batches, est ~${(compiled.estimatedMs / 1000).toFixed(2)}s)`,
-      ],
-    });
-    return;
-  }
-
-  const timeoutMs = parseTimeoutMs(values.timeout, Math.max(DEFAULT_TIMEOUT_MS, compiled.estimatedMs + 15_000));
-  const t0 = performance.now();
-  const res = await sendIpcCommand({
-    action: 'draw',
-    target: values.target,
-    params: { ops, strokes: compiled.strokes, batchSize, gapMs, width, height },
-    timeoutMs,
-  });
-  if (!res.ok) {
-    const err = res.error || { code: ERROR_CODES.ERR_INTERNAL, message: 'draw failed.' };
-    throw new ProtocolError(err.code, err.message, err.details);
-  }
-  const elapsedMs = Number((performance.now() - t0).toFixed(1));
-  printResult({
-    json: values.json,
-    data: { ok: true, elapsedMs, strokeCount: compiled.strokeCount, batchCount: compiled.batchCount, ...(res.data || {}) },
-    lines: [`Draw completed: ${compiled.strokeCount} strokes in ${elapsedMs}ms`],
-  });
 }
 
 export async function runFormCommand(args) {

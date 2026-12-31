@@ -5,9 +5,19 @@ import {
   SUPPORTED_PLATFORMS,
   validateCommandParams,
 } from '../src/protocol/schema.js';
-import { Esp32HttpBridge } from '../src/bridge/esp32-http.js';
+import { ESP32_CAPABILITIES, Esp32HttpBridge } from '../src/bridge/esp32-http.js';
+import { sanitizeBaseName } from '../src/commands/helpers.js';
+import http from 'node:http';
 import { computeDiscoveryTag } from '../src/discovery/udp-beacon.js';
+import { getAllFeatures } from '../src/commands/features.js';
+import { executeOmniScript, lintOmniScript } from '../src/engine/omniscript.js';
+import { connectVirtualArmClient } from '../src/commands/robotics.js';
+import { startDaemonInstance } from '../src/commands/serve.js';
+import { MCP_TOOLS, createMcpMessageHandler } from '../src/mcp/server.js';
 import { VirtualArm } from '../src/sim/virtual-arm.js';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 test('schema supports esp32/sim platforms and arm.*/camera.* commands', () => {
   assert.ok(SUPPORTED_PLATFORMS.has('esp32'));
@@ -239,4 +249,190 @@ test('computeDiscoveryTag returns deterministic 16-hex HMAC-SHA256 tag', () => {
   assert.match(t1, /^[0-9a-f]{16}$/);
   assert.equal(t1, t2);
   assert.notEqual(t1, t3);
+});
+
+test('schema supports camera.status, camera.torch_status, arm.speed, arm.demo, arm.pinmap and rejects draw', () => {
+  for (const cmd of ['camera.status', 'camera.torch_status', 'arm.speed', 'arm.demo', 'arm.pinmap']) {
+    assert.ok(DEVICE_COMMANDS.has(cmd), `missing command ${cmd}`);
+  }
+  assert.equal(DEVICE_COMMANDS.has('draw'), false, 'draw command must be removed');
+  assert.equal(DEVICE_COMMANDS.has('arm.draw'), false, 'arm.draw command must be removed');
+
+  assert.doesNotThrow(() => validateCommandParams('camera.status', {}));
+  assert.doesNotThrow(() => validateCommandParams('camera.snapshot', { camera: 'back', maxWidth: 1280, quality: 80, torch: true }));
+  assert.doesNotThrow(() => validateCommandParams('arm.speed', { level: 'fast' }));
+  assert.throws(() => validateCommandParams('arm.speed', { level: 'turbo' }));
+  assert.throws(() => validateCommandParams('camera.snapshot', { torch: 'yes' }));
+
+  const arm = new VirtualArm();
+  const pinmap = arm.execute('arm.pinmap');
+  assert.equal(pinmap.pins.base, 18);
+  assert.equal(pinmap.pins.claw, 25);
+  assert.equal(arm.execute('arm.speed', { level: 'fast' }).speedLevel, 'fast');
+  assert.equal(arm.execute('arm.demo').sequencePending, 6);
+});
+
+test('OmniArmScript executes pure robotics + camera instructions cleanly', async () => {
+  const script = [
+    '# Pick & snap with lighting',
+    'torch on',
+    'arm_speed normal',
+    'arm_home',
+    'arm_move 120 70 110 45',
+    'arm_grip open',
+    'arm_pose home',
+    'snap back',
+    'arm_interrupt',
+    'arm_estop',
+    'assert_estop true',
+    'arm_resume',
+    'arm_led on',
+    'torch off',
+  ].join('\n');
+
+  const lint = lintOmniScript(script);
+  assert.equal(lint.ok, true);
+  assert.equal(lint.hasCamera, true);
+
+  const arm = new VirtualArm();
+  const calls = [];
+  let torchOn = false;
+  const res = await executeOmniScript(script, {
+    exec: async (action, params) => {
+      calls.push({ action, params });
+      if (action === 'camera.torch') { torchOn = Boolean(params.on); return { ok: true, torchOn }; }
+      if (action === 'camera.status') return { ok: true, torchOn };
+      if (action === 'camera.snapshot') return { ok: true, bytes: 12345, width: 640, height: 480, torchOn };
+      if (action === 'sleep') return { ok: true };
+      return arm.execute(action, params);
+    },
+  });
+
+  assert.equal(res.ok, true);
+  for (const expected of [
+    'camera.torch', 'arm.speed', 'arm.home', 'arm.move', 'arm.grip',
+    'arm.pose', 'camera.snapshot', 'arm.interrupt', 'arm.estop', 'arm.led',
+  ]) {
+    assert.ok(calls.some((c) => c.action === expected), `missing exec action ${expected}`);
+  }
+  assert.equal(torchOn, false);
+  assert.equal(res.vars.last_snap_bytes, 12345);
+});
+
+test('omniarm features catalog verifies 50+ real implemented features', () => {
+  const catalog = getAllFeatures();
+  assert.ok(catalog.totalFeatures >= 50, `expected >= 50 features, got ${catalog.totalFeatures}`);
+  const ids = new Set(catalog.features.map((f) => f.id));
+  assert.equal(ids.size, catalog.totalFeatures, 'feature IDs must be unique');
+  assert.equal(ids.has('draw'), false);
+  assert.match(catalog.note, /draw\.js removed/i);
+});
+
+test('MCP registers all 13 arm_* and 3 camera_* tools (zero omni_draw)', async () => {
+  const names = new Set(MCP_TOOLS.map((t) => t.name));
+  assert.equal(names.has('omni_draw'), false);
+  for (const t of [
+    'arm_status', 'arm_move', 'arm_home', 'arm_center_seq', 'arm_sweep_test',
+    'arm_wave', 'arm_grip', 'arm_pose', 'arm_interrupt', 'arm_estop',
+    'arm_led', 'arm_speed', 'arm_observe',
+    'camera_torch', 'camera_snapshot', 'camera_status',
+  ]) {
+    assert.ok(names.has(t), `missing MCP tool ${t}`);
+  }
+
+  const handler = createMcpMessageHandler({
+    ipcSend: async ({ action, params }) => ({ ok: true, data: { ok: true, action, ...params, angles: { base: 90, shoulder: 90, elbow: 90, claw: 90 } } }),
+  });
+  const torchRes = await handler.handleMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'camera_torch', arguments: { on: true } },
+  });
+  assert.equal(torchRes.result.isError, false);
+  assert.equal(torchRes.result.structuredContent.on, true);
+});
+
+test('VirtualArm WS client connects end-to-end to omniarm serve daemon', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omni-sim-e2e-'));
+  const daemon = await startDaemonInstance({
+    host: '127.0.0.1',
+    port: 0,
+    stateDir: tmpDir,
+  });
+  let simClient;
+  try {
+    simClient = await connectVirtualArmClient({
+      connectUrl: daemon.smartUrl,
+      deviceId: 'sim-e2e',
+      deviceName: 'Test Virtual Arm',
+      tickMs: 10,
+    });
+    assert.equal(daemon.wsServer.getConnectedDevices().length, 1);
+
+    const mv = await daemon.wsServer.sendCommand('arm.move', { base: 130, interrupt: true }, { target: 'sim-e2e' });
+    assert.equal(mv.ok, true);
+    assert.equal(mv.data.target.base, 130);
+
+    const st = await daemon.wsServer.sendCommand('arm.status', {}, { target: 'sim-e2e' });
+    assert.equal(st.ok, true);
+    assert.equal(st.data.platform, 'sim');
+  } finally {
+    simClient?.close();
+    await daemon.stop('test_done');
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('ESP32_CAPABILITIES parity includes arm.speed, arm.demo, and arm.pinmap', () => {
+  for (const cap of ['arm.speed', 'arm.demo', 'arm.pinmap', 'arm.status', 'arm.estop', 'arm.interrupt']) {
+    assert.ok(ESP32_CAPABILITIES.includes(cap), `missing ESP32 capability ${cap}`);
+  }
+});
+
+test('sanitizeBaseName strips .jpg/.jpeg extensions and blocks path traversal', () => {
+  assert.equal(sanitizeBaseName('desk_photo.jpg'), 'desk_photo');
+  assert.equal(sanitizeBaseName('desk_photo.JPEG'), 'desk_photo');
+  assert.equal(sanitizeBaseName('../../etc/passwd'), '_.._etc_passwd');
+});
+
+test('OmniArmScript blocks reserved var names and supports positional observe_arm snap', async () => {
+  const badLint = lintOmniScript('let __proto__ = 1\nvar constructor = 2');
+  assert.equal(badLint.ok, false);
+  assert.equal(badLint.errors.length, 2);
+
+  const calls = [];
+  const res = await executeOmniScript('observe_arm snap camera=front\narm_move base=90 __proto__=polluted', {
+    exec: async (action, params) => {
+      calls.push({ action, params });
+      if (action === 'arm.status') return { ok: true, angles: { base: 90, shoulder: 90, elbow: 90, claw: 90 }, moving: false, estop: false };
+      if (action === 'camera.snapshot') return { ok: true, bytes: 123, camera: params.camera };
+      return { ok: true };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.ok(calls.some((c) => c.action === 'camera.snapshot' && c.params.camera === 'front'));
+  assert.equal(({}).polluted, undefined);
+});
+
+test('connectVirtualArmClient rejects wss:// and non-101 HTTP responses cleanly', async () => {
+  await assert.rejects(
+    () => connectVirtualArmClient({ connectUrl: 'wss://example.com:8765?code=ABCD-EFGH' }),
+    /ws:\/\/ URLs only/i,
+  );
+
+  const srv = http.createServer((_req, res) => {
+    res.writeHead(426, { 'content-type': 'text/plain' });
+    res.end('Upgrade required');
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  try {
+    await assert.rejects(
+      () => connectVirtualArmClient({ connectUrl: `ws://127.0.0.1:${port}?code=ABCD-EFGH` }),
+      /426/,
+    );
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });

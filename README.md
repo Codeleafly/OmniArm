@@ -4,8 +4,8 @@
 
 Built on a zero-dependency Node.js AI-agent bridge architecture tailored specifically for physical 4-DOF robotics.
 
-- **Eyes (External Phone Camera — Stage D):** An Android phone mounted **outside/above** the workspace (not on the arm) shows the AI model the entire robot arm, objects, and drawing surface. In **`v0.0.1-alpha`**, the Android app provides **Direct ESP32 HTTP control + `CAMERA` permission + `TorchController` workspace flashlight + UDP `8766` Auto-Find CLI**; live CameraX snapshot capture & `PilotWsClient` streaming are queued for Stage D.
-- **Brain (AI Agent / CLI / MCP):** Zero-dependency Node.js daemon (`cli/`), HMAC-SHA256 auth, stdio MCP server (`omniarm-mcp`), OmniScript DSL, 2D geometry `draw` engine, an **ESP32 HTTP Bridge (`cli/src/bridge/esp32-http.js`)**, and a **Virtual Arm Simulator (`cli/src/sim/virtual-arm.js`)** for zero-hardware testing on Termux.
+- **Eyes (External Phone Camera2 + AI Flashlight):** An Android phone mounted **outside/above** the workspace (not on the arm) shows the AI model the entire robot arm, objects, and workspace. In **`v0.0.1-alpha`**, the Android app provides a **real `PilotForegroundService` + `PilotWsClient` WebSocket client**, **Direct ESP32 HTTP control**, **`CAMERA` permission**, **live `TorchController.torchState` flashlight sync (`camera.torch`)**, **zero-dep `Camera2` JPEG snapshot capture (`CameraSnapshotController` / `camera.snapshot`)**, and **UDP `8766` Auto-Find CLI**.
+- **Brain (AI Agent / CLI / MCP — 71 Features):** Zero-dependency Node.js daemon (`cli/`), HMAC-SHA256 auth, **`2026-07-28` MCP spec stdio server (`omniarm-mcp`: `39` tools, `4` resources, `3` prompts)**, pure robotics/camera **OmniArmScript DSL** (`draw.js` removed), **`omniarm sim` / `torch` / `snap` / `arm` / `observe-arm` / `features`**, an **ESP32 HTTP Bridge (`cli/src/bridge/esp32-http.js`)**, and a **Virtual Arm Simulator (`cli/src/sim/virtual-arm.js`)** for zero-hardware testing on Termux.
 - **Hands (`firmware/04_omniarm_controller` — ESP32-WROOM-32, 38-Pin):** Single consolidated all-in-one firmware driving `4× TowerPro SG92R (180°)` servos with staggered 1-by-1 boot centering, smooth non-blocking `millis()` stepping, soft angle clamping, **preemptive interrupt (`POST /api/interrupt`)**, **Auto 1-by-1 Center 90°**, wiring sweep test, wave & pick/drop demos, Serial test shortcuts (`9|t|w|p|h|s|e|c`), E-STOP, Wi-Fi reconnect + fallback AP, hardened UDP `8766` discovery (`15s` TTL + optional HMAC tag), and a **100% offline** standalone Wi-Fi AP web dashboard (`http://192.168.4.1`).
 
 ---
@@ -62,7 +62,8 @@ If the user tells the AI *"ruk jao"* (stop/change task) while the arm is moving 
 
 ```bash
 find cli -name "*.js" -print0 | xargs -0 -n1 node --check
-node --test cli/test/omniarm.test.js cli/test/protocol.test.js cli/test/auth.test.js cli/test/ws-frames.test.js
+node --check firmware/scripts/trim-merged-bin.mjs
+node --test cli/test/omniarm.test.js cli/test/protocol.test.js cli/test/auth.test.js cli/test/ws-frames.test.js cli/test/mcp.test.js cli/test/omniscript-and-features.test.js
 ```
 
 ## Cloud Firmware Build (GitHub Actions)

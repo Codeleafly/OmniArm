@@ -10,11 +10,19 @@ Usage: omniarm <command> [options]
 
 Daemon & Multi-Device:
   serve              Start WebSocket + local IPC multi-device daemon (optional --esp32-url HTTP bridge)
+  sim                Start zero-hardware VirtualArm WS client connected to 'omniarm serve'
   esp32              Send direct HTTP commands to ESP32-WROOM-32 (POST mutations + X-OmniArm-Token)
+  features           List all 60+ implemented OmniArm features across server, arm, camera, DSL & MCP
   pair               Issue a new single-use pairing URL for another device
-  devices            List all connected Android/Windows/Linux/macOS/Browser targets
+  devices            List all connected Android/ESP32/Sim targets
   status             Show daemon status, connected devices, and latency
   stop               Gracefully shut down running daemon
+
+Robot Arm & External Camera:
+  arm                Unified 4-DOF robot arm control (status|move|home|center-seq|sweep-test|wave|grip|...)
+  torch              Control connected Android phone flashlight (on|off|toggle|status)
+  snap               Capture real Camera2 JPEG photo from connected Android phone
+  observe-arm        Single-call AI perception: live arm angles + optional external camera photo
 
 Capture & Fast Perception:
   observe            Fast compact UI tree + refs + diff + watch delta stream (default for agents)
@@ -23,8 +31,7 @@ Capture & Fast Perception:
   audio              Record internal system playback audio (or mic) to ./audio_omniArm/
 
 Automation & Safety Control:
-  script             Run, lint, profile & manage flat zero-AST OmniScript (.omni) DSL scripts
-  draw               High-speed native batched drawing/painting engine (20 geometry primitives)
+  script             Run, lint, profile & manage pure robotics + camera OmniArmScript (.omni) DSL scripts
   form               Fast multi-field form fill with focus verification + optional submit
   region             Compute cropped region hash / watch region for change (gaming/canvas)
   highlight          Flash click-through target highlight ring overlay on screen
@@ -76,14 +83,19 @@ Global Flags:
 // Lazy-load command modules so only the invoked command is imported (instant startup).
 const COMMANDS = {
   serve: async (args) => (await import('../src/commands/serve.js')).runServeCommand(args),
+  sim: async (args) => (await import('../src/commands/robotics.js')).runSimCommand(args),
   esp32: async (args) => (await import('../src/commands/esp32.js')).runEsp32Command(args),
+  arm: async (args) => (await import('../src/commands/robotics.js')).runArmCommand(args),
+  torch: async (args) => (await import('../src/commands/robotics.js')).runTorchCommand(args),
+  snap: async (args) => (await import('../src/commands/robotics.js')).runSnapCommand(args),
+  'observe-arm': async (args) => (await import('../src/commands/robotics.js')).runObserveArmCommand(args),
+  features: async (args) => (await import('../src/commands/robotics.js')).runFeaturesCommand(args),
   pair: async (args) => (await import('../src/commands/device.js')).runPairCommand(args),
   devices: async (args) => (await import('../src/commands/device.js')).runDevicesCommand(args),
   status: async (args) => (await import('../src/commands/device.js')).runStatusCommand(args),
   stop: async (args) => (await import('../src/commands/device.js')).runStopCommand(args),
   observe: async (args) => (await import('../src/commands/superfast.js')).runObserveCommand(args),
   script: async (args) => (await import('../src/commands/omniscript-cli.js')).runScriptCommand(args),
-  draw: async (args) => (await import('../src/commands/omniscript-cli.js')).runDrawCommand(args),
   form: async (args) => (await import('../src/commands/omniscript-cli.js')).runFormCommand(args),
   region: async (args) => (await import('../src/commands/omniscript-cli.js')).runRegionCommand(args),
   highlight: async (args) => (await import('../src/commands/omniscript-cli.js')).runHighlightCommand(args),
@@ -148,6 +160,7 @@ function wantsJsonFlag(argv) {
   const valueFlags = new Set([
     '--host', '--port', '--public-url', '--out-dir', '--esp32-url', '--esp32-token', '--token', '--idle-timeout', '--timeout', '--target',
     '--base', '--shoulder', '--elbow', '--claw', '--joint', '--offset', '--min', '--max',
+    '--camera', '--device-id', '--tick-ms', '--target-arm', '--target-cam', '--angles',
     '--name', '--method', '--duration', '--source', '--x', '--y', '--x1', '--y1',
     '--x2', '--y2', '--scale', '--spread', '--strokes', '--segments', '--text', '--key', '--keys',
     '--action', '--repeat', '--button', '--clicks', '--direction', '--amount',

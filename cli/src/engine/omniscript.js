@@ -1,24 +1,17 @@
 /**
- * OmniScript: flat, line-oriented micro-DSL for ultra-fast OmniArm automation.
+ * OmniArmScript: pure robotics + external camera/torch flat micro-DSL.
  *
  * Design guarantees:
  *  - Zero AST, zero recursion, zero eval()/Function(), zero external dependencies.
- *  - Parses via split('\n') + flat tokenizer + pre-linked jump array (<1ms typical).
+ *  - No phone-screen UI-automation or touch-drawing bloat (draw.js removed).
+ *  - Parses via split('\n') + flat quote-aware tokenizer + pre-linked jump array (<5ms).
  *  - Exact 1-indexed line numbers on every parse/runtime error.
- *  - Checks pause/abort signal between every instruction.
- *  - Hard loop & step safety caps to prevent runaway automation.
+ *  - Checks abort/pause signal between every instruction.
+ *  - Hard loop & step safety caps to prevent runaway robotic motion.
  */
 
-import { ERROR_CODES, ProtocolError, parseKeyCombo } from '../protocol/schema.js';
-import {
-  computeObservationHash,
-  extractTableRows,
-  formatObservationDense,
-  matchSelectorOnElements,
-  queryElements,
-} from '../protocol/observe-utils.js';
-import { compileDrawBatch, compileDrawOp, estimateDrawCost } from './draw.js';
-import { evaluateExpr, parseNormCoord, resolveCoordPair } from './expr.js';
+import { ERROR_CODES, ProtocolError } from '../protocol/schema.js';
+import { evaluateExpr } from './expr.js';
 import { resolveScriptVars } from '../commands/scripts.js';
 
 export const MAX_SCRIPT_LINES = 500;
@@ -26,77 +19,54 @@ export const MAX_EXECUTED_STEPS = 2000;
 export const MAX_REPEAT_COUNT = 500;
 export const MAX_WHILE_ITERS = 100;
 
+const JOINT_NAMES = ['base', 'shoulder', 'elbow', 'claw'];
+
 export const SCRIPT_COMMANDS = new Set([
-  'launch',
-  'open_url',
-  'wait',
+  // Robot Arm motion & presets
+  'arm_move',
+  'arm_home',
+  'arm_center_seq',
+  'arm_sweep_test',
+  'arm_wave',
+  'arm_demo',
+  'arm_grip',
+  'arm_pose',
+  'arm_sequence',
+  'arm_interrupt',
+  'arm_estop',
+  'arm_resume',
+  'arm_stop',
+  'arm_led',
+  'arm_speed',
+  'arm_calibrate',
+  'arm_status',
+  // External Camera & Flashlight
+  'torch',
+  'snap',
+  'observe_arm',
+  // Synchronization & State
   'sleep',
-  'wait_stable',
-  'wait_gone',
   'wait_idle',
-  'tap',
-  'click',
-  'long_press',
-  'burst_tap',
-  'hold_until',
-  'type',
-  'type_batch',
-  'select_all_replace',
-  'fill_form',
-  'newline',
-  'undo',
-  'redo',
-  'key',
-  'hotkey',
-  'swipe',
-  'drag',
-  'aim_drag',
-  'scroll',
-  'scroll_to',
-  'swipe_to_text',
-  'pinch',
-  'pinch_zoom',
-  'move',
-  'clipboard',
-  'observe',
-  'screenshot',
-  'region_hash',
-  'watch_region',
-  'highlight',
-  'dismiss_if',
-  'dismiss_keyboard',
-  'back_until_pkg',
-  'find',
-  'exists',
-  'count',
-  'extract_text',
-  'get_attr',
-  'dump_table',
   'checkpoint',
-  'diff_since',
-  'assert',
-  'assert_text',
-  'assert_not_text',
-  'assert_pkg',
-  'assert_changed',
-  'draw',
-  'paint',
+  'assert_angle',
+  'assert_estop',
+  // Core scripting primitives
   'let',
   'var',
   'log',
-  'if_visible',
-  'if_not_visible',
+  'if_angle',
+  'if_estop',
+  'if_moving',
+  'if_torch',
   'else',
   'repeat',
-  'while_visible',
-  'until_visible',
+  'while_moving',
+  'until_idle',
   'try',
   'catch',
   'break',
   'end',
 ]);
-
-const DANGEROUS_SCHEMES = ['javascript:', 'vbscript:', 'data:', 'file://'];
 
 /**
  * Quote-aware line tokenizer that preserves JSON objects/arrays and quoted strings.
@@ -109,7 +79,6 @@ export function tokenizeLine(line) {
   while (i < len) {
     while (i < len && (line[i] === ' ' || line[i] === '\t' || line[i] === '\r')) i += 1;
     if (i >= len) break;
-    // Inline comment only when preceded by whitespace or at start
     if (line[i] === '#' || (line[i] === '/' && line[i + 1] === '/')) break;
 
     const ch = line[i];
@@ -134,7 +103,6 @@ export function tokenizeLine(line) {
       continue;
     }
 
-    // Preserve inline JSON object or array as a single token
     if (ch === '{' || ch === '[') {
       const start = i;
       const openCh = ch;
@@ -173,15 +141,18 @@ function interpolateVars(str, vars) {
   ));
 }
 
+const RESERVED_VAR_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+
 function parseKeyValTail(tokens) {
-  const flags = {};
+  const flags = Object.create(null);
   const positional = [];
   for (const tok of tokens) {
     const eq = tok.indexOf('=');
     if (eq > 0 && /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(tok.slice(0, eq)) && !tok.startsWith('http://') && !tok.startsWith('https://')) {
-      const k = tok.slice(0, eq);
-      const v = tok.slice(eq + 1);
-      flags[k] = v;
+      const key = tok.slice(0, eq);
+      if (!RESERVED_VAR_NAMES.has(key)) {
+        flags[key] = tok.slice(eq + 1);
+      }
     } else {
       positional.push(tok);
     }
@@ -193,90 +164,94 @@ function parseJsonSafe(raw, lineNo, label) {
   try {
     return JSON.parse(raw);
   } catch (err) {
-    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniScript line ${lineNo}: invalid JSON for ${label}: ${err.message}`);
+    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: invalid JSON for ${label}: ${err.message}`);
   }
+}
+
+function parseBoolArg(raw, label, lineNo) {
+  const v = String(raw ?? '').toLowerCase();
+  if (v === 'on' || v === 'true' || v === '1') return true;
+  if (v === 'off' || v === 'false' || v === '0') return false;
+  throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: ${label} expects on|off (got "${raw}").`);
 }
 
 function estimateOpMs(op) {
   const { positional, flags } = parseKeyValTail(op.args);
   switch (op.cmd) {
     case 'sleep': return Math.max(0, Math.min(60_000, Number(positional[0] ?? 100) || 100));
-    case 'wait':
-    case 'wait_gone': return Math.min(Number(flags.timeout ?? flags.timeoutMs ?? 800), 1500);
-    case 'wait_stable':
-    case 'wait_idle': return Number(flags.ms ?? flags.stableMs ?? 300) || 300;
-    case 'launch': return 1200;
-    case 'open_url': return 900;
-    case 'tap':
-    case 'click': return 120;
-    case 'long_press': return Number(flags.ms ?? flags.durationMs ?? 600) || 600;
-    case 'burst_tap': {
-      const count = Math.max(1, Number(positional[2] ?? flags.count ?? 5) || 5);
-      const interval = Math.max(0, Number(flags.interval ?? flags.intervalMs ?? 40) || 40);
-      return count * (35 + interval);
-    }
-    case 'type':
-    case 'select_all_replace': return 180;
-    case 'type_batch': return Math.max(1, positional.length) * 160;
-    case 'fill_form': return 400;
-    case 'key':
-    case 'hotkey':
-    case 'newline':
-    case 'undo':
-    case 'redo':
-    case 'dismiss_keyboard': return 80;
-    case 'swipe':
-    case 'drag':
-    case 'aim_drag': return Number(flags.ms ?? flags.durationMs ?? 280) || 280;
-    case 'scroll': return 220;
-    case 'scroll_to':
-    case 'swipe_to_text': return 900;
-    case 'pinch':
-    case 'pinch_zoom': return 350;
-    case 'move': return 180;
-    case 'observe':
-    case 'region_hash':
-    case 'find':
-    case 'exists':
-    case 'count':
-    case 'extract_text':
-    case 'get_attr':
-    case 'dump_table': return 90;
-    case 'screenshot': return 450;
-    case 'highlight': return Number(flags.ms ?? 450) || 450;
-    case 'back_until_pkg': return 600;
-    case 'watch_region': return Number(flags.timeout ?? flags.timeoutMs ?? 1000) || 1000;
-    case 'draw':
-    case 'paint': {
-      if (positional[0] && (positional[0].startsWith('{') || positional[0].startsWith('['))) {
-        try {
-          const parsed = JSON.parse(positional[0]);
-          const ops = Array.isArray(parsed) ? parsed : [parsed];
-          return estimateDrawCost(ops).estimatedMs;
-        } catch {
-          return 600;
-        }
-      }
-      return 450;
-    }
+    case 'wait_idle': return Math.min(Number(positional[0] ?? flags.timeout ?? 1500) || 1500, 3000);
+    case 'arm_move': return 450;
+    case 'arm_home': return 500;
+    case 'arm_center_seq': return 2200;
+    case 'arm_sweep_test': return 3200;
+    case 'arm_wave': return 1400;
+    case 'arm_demo': return 2400;
+    case 'arm_grip': return 250;
+    case 'arm_pose': return 450;
+    case 'arm_sequence': return 1500;
+    case 'arm_interrupt':
+    case 'arm_estop':
+    case 'arm_resume':
+    case 'arm_stop':
+    case 'arm_led':
+    case 'arm_speed':
+    case 'arm_calibrate':
+    case 'arm_status':
+    case 'torch': return 60;
+    case 'snap': return 650;
+    case 'observe_arm': return 700;
     default: return 10;
   }
 }
 
+function parseArmMoveArgs(positional, flags, vars, lineNo) {
+  const params = {};
+  if (positional.length > 0 && !JOINT_NAMES.some((j) => flags[j] !== undefined)) {
+    if (positional.length > 4) {
+      throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: arm_move accepts at most 4 positional angles (base shoulder elbow claw).`);
+    }
+    positional.forEach((raw, idx) => {
+      const joint = JOINT_NAMES[idx];
+      const interp = interpolateVars(raw, vars);
+      const val = Math.round(evaluateExpr(interp, { vars }));
+      if (!Number.isInteger(val) || val < 0 || val > 180) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: ${joint} angle must be 0..180 (got ${val}).`);
+      }
+      params[joint] = val;
+    });
+  } else {
+    for (const j of JOINT_NAMES) {
+      if (flags[j] !== undefined) {
+        const val = Math.round(evaluateExpr(interpolateVars(flags[j], vars), { vars }));
+        if (!Number.isInteger(val) || val < 0 || val > 180) {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: ${j} angle must be 0..180 (got ${val}).`);
+        }
+        params[j] = val;
+      }
+    }
+  }
+  if (flags.speed !== undefined) params.speed = Math.round(Number(flags.speed));
+  if (flags.interrupt === 'true' || flags.interrupt === '1') params.interrupt = true;
+  if (!JOINT_NAMES.some((j) => params[j] !== undefined)) {
+    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `OmniArmScript line ${lineNo}: arm_move requires at least one joint angle.`);
+  }
+  return params;
+}
+
 /**
- * Compiles flat OmniScript source into an executable opcode list + jump links.
+ * Compiles flat OmniArmScript source into an executable opcode list + jump links.
  */
 export function parseOmniScript(source, { vars = {} } = {}) {
   const t0 = performance.now();
   if (typeof source !== 'string') {
-    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'OmniScript source must be a string.');
+    throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'OmniArmScript source must be a string.');
   }
   const substituted = resolveScriptVars(source, vars);
   const rawLines = substituted.replace(/\r\n/g, '\n').split('\n');
   if (rawLines.length > MAX_SCRIPT_LINES) {
     throw new ProtocolError(
       ERROR_CODES.ERR_INVALID_PAYLOAD,
-      `OmniScript exceeds max ${MAX_SCRIPT_LINES} lines (got ${rawLines.length}).`,
+      `OmniArmScript exceeds max ${MAX_SCRIPT_LINES} lines (got ${rawLines.length}).`,
     );
   }
 
@@ -296,27 +271,21 @@ export function parseOmniScript(source, { vars = {} } = {}) {
     const cmd = tokens[0].toLowerCase();
     const args = tokens.slice(1);
     if (!SCRIPT_COMMANDS.has(cmd)) {
-      errors.push({ line: lineNo, code: ERROR_CODES.ERR_UNKNOWN_COMMAND, message: `Unknown OmniScript command "${cmd}".` });
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_UNKNOWN_COMMAND, message: `Unknown OmniArmScript command "${cmd}".` });
       continue;
     }
 
-    const op = {
-      index: ops.length,
-      line: lineNo,
-      cmd,
-      args,
-      raw: trimmed,
-    };
+    const op = { index: ops.length, line: lineNo, cmd, args, raw: trimmed };
 
-    if (cmd === 'if_visible' || cmd === 'if_not_visible') {
-      if (args.length === 0) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} requires a selector/text argument.` });
+    if (cmd === 'if_angle' || cmd === 'if_estop' || cmd === 'if_moving' || cmd === 'if_torch') {
+      if (cmd === 'if_angle' && args.length < 3) {
+        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'if_angle requires "<joint> <op> <value>".' });
       }
       blockStack.push({ type: cmd, startIndex: op.index, elseIndex: -1, line: lineNo });
     } else if (cmd === 'else') {
       const top = blockStack[blockStack.length - 1];
-      if (!top || (top.type !== 'if_visible' && top.type !== 'if_not_visible')) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: '"else" without matching if_visible/if_not_visible.' });
+      if (!top || !top.type.startsWith('if_')) {
+        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: '"else" without matching if_* block.' });
       } else if (top.elseIndex !== -1) {
         errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'Duplicate "else" in the same if block.' });
       } else {
@@ -334,16 +303,13 @@ export function parseOmniScript(source, { vars = {} } = {}) {
       }
       op.repeatCount = Math.max(1, Math.min(MAX_REPEAT_COUNT, Math.floor(count) || 1));
       blockStack.push({ type: 'repeat', startIndex: op.index, line: lineNo });
-    } else if (cmd === 'while_visible' || cmd === 'until_visible') {
-      if (args.length === 0) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} requires a selector/text argument.` });
-      }
+    } else if (cmd === 'while_moving' || cmd === 'until_idle') {
       const { flags } = parseKeyValTail(args);
-      const maxIters = flags.max !== undefined ? Number(flags.max) : 25;
+      const maxIters = flags.max !== undefined ? Number(flags.max) : 40;
       if (!Number.isInteger(maxIters) || maxIters < 1 || maxIters > MAX_WHILE_ITERS) {
         errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} max= must be 1..${MAX_WHILE_ITERS}.` });
       }
-      op.maxIters = Math.max(1, Math.min(MAX_WHILE_ITERS, Math.floor(maxIters) || 25));
+      op.maxIters = Math.max(1, Math.min(MAX_WHILE_ITERS, Math.floor(maxIters) || 40));
       blockStack.push({ type: cmd, startIndex: op.index, line: lineNo });
     } else if (cmd === 'try') {
       blockStack.push({ type: 'try', startIndex: op.index, catchIndex: -1, line: lineNo });
@@ -358,9 +324,9 @@ export function parseOmniScript(source, { vars = {} } = {}) {
         ops[top.startIndex].catchIndex = op.index;
       }
     } else if (cmd === 'break') {
-      const hasLoop = blockStack.some((b) => b.type === 'repeat' || b.type === 'while_visible' || b.type === 'until_visible');
+      const hasLoop = blockStack.some((b) => b.type === 'repeat' || b.type === 'while_moving' || b.type === 'until_idle');
       if (!hasLoop) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: '"break" used outside repeat/while_visible/until_visible.' });
+        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: '"break" used outside repeat/while_moving/until_idle.' });
       }
     } else if (cmd === 'end') {
       const top = blockStack.pop();
@@ -375,39 +341,40 @@ export function parseOmniScript(source, { vars = {} } = {}) {
       }
     }
 
-    // Safety lint checks
-    if (cmd === 'open_url' && args[0]) {
-      const lower = args[0].toLowerCase();
-      if (DANGEROUS_SCHEMES.some((s) => lower.startsWith(s))) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_USER_DENIED, message: `Dangerous URL scheme blocked: "${args[0]}".` });
-      } else if (lower.startsWith('http://')) {
-        warnings.push({ line: lineNo, message: 'Plaintext http:// URL; prefer https:// when possible.' });
-      }
+    // Static lint checks for robotics + camera commands
+    if (cmd === 'arm_move' && args.length === 0) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'arm_move requires angles (e.g. arm_move 90 60 120 40 or base=90).' });
     }
-    if ((cmd === 'key' || cmd === 'hotkey') && args[0] && !args[0].includes('$')) {
-      try {
-        parseKeyCombo(args[0]);
-      } catch (err) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: err.message });
-      }
+    if (cmd === 'arm_grip' && args.length === 0) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'arm_grip requires open, close, or angle (0..180).' });
+    }
+    if (cmd === 'arm_pose' && args.length === 0) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'arm_pose requires a pose name (e.g. home, pick, drop, wave).' });
+    }
+    if (cmd === 'arm_speed' && (!args[0] || (!args[0].includes('$') && !['slow', 'normal', 'fast'].includes(args[0].toLowerCase())))) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'arm_speed requires slow, normal, or fast.' });
+    }
+    if ((cmd === 'torch' || cmd === 'arm_led') && (!args[0] || (!args[0].includes('$') && !['on', 'off', 'true', 'false', '1', '0'].includes(args[0].toLowerCase())))) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} requires on|off.` });
+    }
+    if (cmd === 'snap' && args[0] && !args[0].includes('=') && !args[0].includes('$') && !['back', 'front'].includes(args[0].toLowerCase())) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'snap camera must be "back" or "front".' });
+    }
+    if (cmd === 'arm_sequence' && args.length === 0) {
+      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: 'arm_sequence requires a JSON array of steps.' });
     }
     if (cmd === 'sleep') {
       const ms = Number(args[0]);
       if (Number.isFinite(ms) && ms > 5000) {
-        warnings.push({ line: lineNo, message: `Long sleep (${ms}ms); prefer wait / wait_stable for Skydive speed.` });
+        warnings.push({ line: lineNo, message: `Long sleep (${ms}ms); prefer wait_idle for faster robotics scripts.` });
       }
     }
-    if ((cmd === 'draw' || cmd === 'paint') && args[0] && (args[0].startsWith('{') || args[0].startsWith('['))) {
-      try {
-        const parsed = JSON.parse(args[0]);
-        const drawOps = Array.isArray(parsed) ? parsed : [parsed];
-        for (const dop of drawOps) compileDrawOp(dop);
-      } catch (err) {
-        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `Invalid draw op: ${err.message}` });
+    if (cmd === 'let' || cmd === 'var') {
+      if (args.length < 2) {
+        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} requires "<name> [=] <value>".` });
+      } else if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(args[0]) || RESERVED_VAR_NAMES.has(args[0])) {
+        errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `Invalid or reserved variable name "${args[0]}".` });
       }
-    }
-    if ((cmd === 'let' || cmd === 'var') && args.length < 2) {
-      errors.push({ line: lineNo, code: ERROR_CODES.ERR_INVALID_PAYLOAD, message: `${cmd} requires "<name> [=] <value>".` });
     }
 
     ops.push(op);
@@ -421,29 +388,20 @@ export function parseOmniScript(source, { vars = {} } = {}) {
     });
   }
 
-  // Warn about unresolved {{placeholders}}
   const unresolvedVars = [...substituted.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)].map((m) => m[1]);
   if (unresolvedVars.length > 0) {
     warnings.push({ line: 0, message: `Unresolved template var(s): ${[...new Set(unresolvedVars)].join(', ')}` });
   }
 
   const parseMs = Number((performance.now() - t0).toFixed(3));
-  return {
-    ops,
-    lineCount: rawLines.length,
-    opCount: ops.length,
-    parseMs,
-    warnings,
-    errors,
-  };
+  return { ops, lineCount: rawLines.length, opCount: ops.length, parseMs, warnings, errors };
 }
 
 /**
- * Dry-run / lint / cost estimator for OmniScript (never touches a device).
+ * Dry-run / lint / cost estimator for OmniArmScript (never touches hardware).
  */
 export function lintOmniScript(source, { vars = {} } = {}) {
   const compiled = parseOmniScript(source, { vars });
-  // Estimate execution time honoring repeat counts
   let estimatedMs = 0;
   let multiplier = 1;
   const multStack = [];
@@ -460,7 +418,7 @@ export function lintOmniScript(source, { vars = {} } = {}) {
     }
     estimatedMs += estimateOpMs(op) * multiplier;
   }
-  const hasDraw = compiled.ops.some((o) => o.cmd === 'draw' || o.cmd === 'paint');
+  const hasCamera = compiled.ops.some((o) => o.cmd === 'torch' || o.cmd === 'snap' || o.cmd === 'observe_arm');
   return {
     ok: compiled.errors.length === 0,
     lineCount: compiled.lineCount,
@@ -468,51 +426,28 @@ export function lintOmniScript(source, { vars = {} } = {}) {
     parseMs: compiled.parseMs,
     estimatedMs,
     estimatedSec: Number((estimatedMs / 1000).toFixed(2)),
-    hasDraw,
+    hasCamera,
     warnings: compiled.warnings,
     errors: compiled.errors,
     ops: compiled.ops.map((o) => ({ line: o.line, cmd: o.cmd, args: o.args })),
   };
 }
 
-function buildSelectorFromArgs(positional, flags, vars) {
-  const sel = {};
-  if (flags.id) sel.resourceId = interpolateVars(flags.id, vars);
-  if (flags.desc) sel.contentDesc = interpolateVars(flags.desc, vars);
-  if (flags.class) sel.className = interpolateVars(flags.class, vars);
-  if (flags.ref) sel.ref = interpolateVars(flags.ref, vars);
-  if (flags.text) sel.text = interpolateVars(flags.text, vars);
-  if (flags.nth !== undefined) sel.nth = Number(flags.nth);
-  if (flags.contains === 'true' || flags.contains === '1') sel.contains = true;
-  if (Object.keys(sel).length === 0 && positional.length > 0) {
-    const first = interpolateVars(positional[0], vars);
-    if (/^e\d+$/.test(first)) sel.ref = first;
-    else sel.text = first;
+function compareValues(lhs, op, rhs) {
+  switch (op) {
+    case '==': case '=': return lhs === rhs;
+    case '!=': return lhs !== rhs;
+    case '<': return lhs < rhs;
+    case '<=': return lhs <= rhs;
+    case '>': return lhs > rhs;
+    case '>=': return lhs >= rhs;
+    default:
+      throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Unsupported comparison operator "${op}".`);
   }
-  return sel;
-}
-
-function resolveMaybeCoordPair(positional, vars, screen) {
-  if (positional.length === 1) {
-    const norm = parseNormCoord(interpolateVars(positional[0], vars), { width: screen.width, height: screen.height, vars });
-    if (norm) return norm;
-  }
-  if (positional.length >= 2) {
-    const a = interpolateVars(positional[0], vars);
-    const b = interpolateVars(positional[1], vars);
-    const looksCoord = /^[-+\d.W H C X Y $ ( % min max round floor ceil abs clamp]/i.test(a)
-      && /^[-+\d.W H C X Y $ ( % min max round floor ceil abs clamp]/i.test(b)
-      && !/[a-z]{4,}/i.test(a.replace(/(?:round|floor|ceil|clamp|norm|screen_w|screen_h)/gi, ''));
-    if (looksCoord) {
-      return resolveCoordPair(a, b, { width: screen.width, height: screen.height, vars });
-    }
-  }
-  return null;
 }
 
 /**
- * Executes compiled OmniScript using an injected runtime adapter (`exec`).
- * Keeping device I/O behind `exec` makes it 100% testable offline and usable from both CLI & MCP.
+ * Executes compiled OmniArmScript using an injected runtime adapter (`exec`).
  */
 export async function executeOmniScript(source, {
   vars: initialVars = {},
@@ -526,17 +461,16 @@ export async function executeOmniScript(source, {
     const first = compiled.errors[0];
     throw new ProtocolError(
       first.code || ERROR_CODES.ERR_INVALID_PAYLOAD,
-      `OmniScript line ${first.line}: ${first.message}`,
+      `OmniArmScript line ${first.line}: ${first.message}`,
       { errors: compiled.errors },
     );
   }
 
   const totalStart = performance.now();
   const vars = { ...initialVars };
-  let screen = { width: 1080, height: 2400 };
-  let lastObs = null;
-  let lastHash = '';
-  let checkpointObs = null;
+  let lastArmStatus = null;
+  let lastCameraStatus = null;
+  let checkpoint = null;
   const logs = [];
   const stepProfiles = [];
   const loopStack = [];
@@ -546,48 +480,67 @@ export async function executeOmniScript(source, {
 
   const ensureNotAborted = () => {
     if (signal?.aborted) {
-      throw new ProtocolError(ERROR_CODES.ERR_PAUSED_BY_USER, 'OmniScript aborted by pause/cancel signal.');
+      throw new ProtocolError(ERROR_CODES.ERR_PAUSED_BY_USER, 'OmniArmScript aborted by pause/cancel signal.');
     }
   };
 
   const callExec = async (action, params = {}) => {
     const t0 = performance.now();
     const res = await exec(action, params);
-    const dt = performance.now() - t0;
-    totalIpcMs += dt;
-    if (res?.screen?.width && res?.screen?.height) {
-      screen = res.screen;
-      vars.screen_w = screen.width;
-      vars.screen_h = screen.height;
-    }
-    if (res?.observation) {
-      lastObs = res.observation;
-      if (lastObs.hash) { lastHash = lastObs.hash; vars.last_hash = lastHash; }
-      if (lastObs.activePackage) vars.last_pkg = lastObs.activePackage;
+    totalIpcMs += performance.now() - t0;
+    if (res && typeof res === 'object') {
+      if (res.angles) {
+        lastArmStatus = res;
+        for (const j of JOINT_NAMES) {
+          if (Number.isFinite(res.angles[j])) vars[j] = res.angles[j];
+        }
+        vars.moving = Boolean(res.moving);
+        vars.estop = Boolean(res.estop);
+        if (res.ledOn !== undefined) vars.led = Boolean(res.ledOn);
+      }
+      if (res.torchOn !== undefined) {
+        lastCameraStatus = { ...(lastCameraStatus || {}), torchOn: Boolean(res.torchOn) };
+        vars.torch = Boolean(res.torchOn);
+      }
     }
     return res;
   };
 
-  const refreshObs = async () => {
-    const obs = await callExec('observe', { compact: true });
-    lastObs = obs;
-    if (obs?.hash) { lastHash = obs.hash; vars.last_hash = lastHash; }
-    if (obs?.activePackage) vars.last_pkg = obs.activePackage;
-    return obs;
+  const refreshArmStatus = async () => {
+    const st = await callExec('arm.status', {});
+    lastArmStatus = st || lastArmStatus;
+    return lastArmStatus || {};
   };
 
-  const checkVisible = async (positional, flags) => {
-    const obs = await refreshObs();
-    const sel = buildSelectorFromArgs(positional, flags, vars);
-    const hits = matchSelectorOnElements(obs?.elements || [], sel);
-    return hits.length > 0;
+  const evalCondition = async (op, positional) => {
+    if (op.cmd === 'if_estop') {
+      const st = await refreshArmStatus();
+      return Boolean(st.estop);
+    }
+    if (op.cmd === 'if_moving') {
+      const st = await refreshArmStatus();
+      return Boolean(st.moving);
+    }
+    if (op.cmd === 'if_torch') {
+      const st = await callExec('camera.status', {});
+      return Boolean(st?.torchOn);
+    }
+    if (op.cmd === 'if_angle') {
+      const st = await refreshArmStatus();
+      const joint = String(positional[0] || '').toLowerCase();
+      const cmp = positional[1];
+      const rhs = evaluateExpr(interpolateVars(positional[2], vars), { vars });
+      const lhs = Number(st?.angles?.[joint] ?? vars[joint] ?? 90);
+      return compareValues(lhs, cmp, rhs);
+    }
+    return false;
   };
 
   let pc = 0;
   while (pc < compiled.ops.length) {
     ensureNotAborted();
     if (executedSteps >= maxSteps) {
-      throw new ProtocolError(ERROR_CODES.ERR_TIMEOUT, `OmniScript exceeded safety cap of ${maxSteps} executed steps.`);
+      throw new ProtocolError(ERROR_CODES.ERR_TIMEOUT, `OmniArmScript exceeded safety cap of ${maxSteps} executed steps.`);
     }
 
     const op = compiled.ops[pc];
@@ -601,18 +554,20 @@ export async function executeOmniScript(source, {
         case 'let':
         case 'var': {
           const name = positional[0];
+          if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || RESERVED_VAR_NAMES.has(name)) {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Invalid or reserved variable name "${name}".`);
+          }
           const valRaw = positional[1] === '=' ? positional.slice(2).join(' ') : positional.slice(1).join(' ');
           const interp = interpolateVars(valRaw, vars);
           let val = interp;
-          if (/^[\d.+\-*/%()\sWHCXminaxroundflceabsclamp]+$/.test(interp) && /\d/.test(interp)) {
-            try { val = evaluateExpr(interp, { vars: { W: screen.width, H: screen.height, CX: screen.width / 2, CY: screen.height / 2, ...vars }, axisSize: screen.width }); } catch { val = interp; }
+          if (/^[\d.+\-*/%()\sa-zA-Z_]+$/.test(interp) && /\d/.test(interp)) {
+            try { val = evaluateExpr(interp, { vars }); } catch { val = interp; }
           }
           vars[name] = val;
           break;
         }
         case 'log': {
-          const msg = interpolateVars(op.args.join(' '), vars);
-          logs.push({ line: op.line, message: msg });
+          logs.push({ line: op.line, message: interpolateVars(op.args.join(' '), vars) });
           break;
         }
         case 'sleep': {
@@ -620,417 +575,186 @@ export async function executeOmniScript(source, {
           await callExec('sleep', { durationMs: ms });
           break;
         }
-        case 'launch': {
-          const target = interpolateVars(positional[0] || flags.package || flags.app || '', vars);
-          const isPkg = target.includes('.') && !target.includes(' ');
-          await callExec('launch', {
-            ...(isPkg ? { packageName: target } : { app: target }),
-            waitReady: flags.waitReady !== 'false',
-          });
+        case 'arm_status':
+          await refreshArmStatus();
+          break;
+        case 'arm_move': {
+          const params = parseArmMoveArgs(positional, flags, vars, op.line);
+          await callExec('arm.move', params);
           break;
         }
-        case 'open_url': {
-          await callExec('open_url', { url: interpolateVars(positional[0] || flags.url || '', vars) });
+        case 'arm_home':
+          await callExec('arm.home', { ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
           break;
-        }
-        case 'observe': {
-          const obs = await refreshObs();
-          if (flags.format === 'dense') {
-            logs.push({ line: op.line, message: formatObservationDense(obs) });
+        case 'arm_center_seq':
+          await callExec('arm.center_seq', { ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        case 'arm_sweep_test':
+          await callExec('arm.sweep_test', { ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        case 'arm_wave':
+          await callExec('arm.wave', { ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        case 'arm_demo':
+          await callExec('arm.demo', { ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        case 'arm_grip': {
+          const raw = interpolateVars(positional[0] || flags.state || flags.angle || '', vars).toLowerCase();
+          if (raw === 'open' || raw === 'close') {
+            await callExec('arm.grip', { state: raw, ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          } else {
+            const angle = Math.round(evaluateExpr(raw, { vars }));
+            await callExec('arm.grip', { angle, ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
           }
           break;
         }
-        case 'screenshot': {
-          await callExec('screenshot', {
+        case 'arm_pose': {
+          const name = interpolateVars(positional[0] || flags.name || '', vars);
+          const action = flags.action || 'play';
+          await callExec('arm.pose', { name, action, ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        }
+        case 'arm_sequence': {
+          const steps = parseJsonSafe(interpolateVars(positional[0] || '[]', vars), op.line, 'arm_sequence');
+          await callExec('arm.sequence', { steps, ...(flags.interrupt === 'true' ? { interrupt: true } : {}) });
+          break;
+        }
+        case 'arm_interrupt':
+          await callExec('arm.interrupt', { ...(flags.reason ? { reason: interpolateVars(flags.reason, vars) } : {}) });
+          break;
+        case 'arm_stop':
+          await callExec('arm.stop', {});
+          break;
+        case 'arm_estop':
+          await callExec('arm.estop', { action: 'engage' });
+          break;
+        case 'arm_resume':
+          await callExec('arm.estop', { action: 'clear' });
+          break;
+        case 'arm_led': {
+          const on = parseBoolArg(interpolateVars(positional[0] || flags.on, vars), 'arm_led', op.line);
+          await callExec('arm.led', { on });
+          break;
+        }
+        case 'arm_speed': {
+          const level = interpolateVars(positional[0] || flags.level || '', vars).toLowerCase();
+          if (!['slow', 'normal', 'fast'].includes(level)) {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `arm_speed expects slow|normal|fast (got "${level}").`);
+          }
+          await callExec('arm.speed', { level });
+          break;
+        }
+        case 'arm_calibrate': {
+          const joint = interpolateVars(positional[0] || flags.joint || '', vars).toLowerCase();
+          await callExec('arm.calibrate', {
+            joint,
+            ...(flags.offset !== undefined ? { offset: Number(flags.offset) } : {}),
+            ...(flags.min !== undefined ? { min: Number(flags.min) } : {}),
+            ...(flags.max !== undefined ? { max: Number(flags.max) } : {}),
+          });
+          break;
+        }
+        case 'torch': {
+          const on = parseBoolArg(interpolateVars(positional[0] || flags.on, vars), 'torch', op.line);
+          await callExec('camera.torch', { on });
+          break;
+        }
+        case 'snap': {
+          const camera = positional[0] ? interpolateVars(positional[0], vars).toLowerCase() : (flags.camera || 'back');
+          const snapRes = await callExec('camera.snapshot', {
+            camera,
             ...(flags.maxWidth ? { maxWidth: Number(flags.maxWidth) } : {}),
-            ...(flags.format ? { format: flags.format } : {}),
-            ...(flags.name ? { name: interpolateVars(flags.name, vars) } : {}),
+            ...(flags.quality ? { quality: Number(flags.quality) } : {}),
+            ...(flags.torch !== undefined ? { torch: flags.torch === 'true' || flags.torch === '1' || flags.torch === 'on' } : {}),
           });
+          if (snapRes?.bytes !== undefined) vars.last_snap_bytes = snapRes.bytes;
+          if (snapRes?.path) vars.last_snap_path = snapRes.path;
           break;
         }
-        case 'tap':
-        case 'long_press': {
-          const dur = op.cmd === 'long_press' ? Number(flags.ms ?? flags.durationMs ?? 600) : (flags.ms ? Number(flags.ms) : undefined);
-          const pt = resolveMaybeCoordPair(positional, vars, screen);
-          if (pt) {
-            await callExec(op.cmd, { x: pt.x, y: pt.y, ...(dur ? { durationMs: dur } : {}), returnObserve: flags.observe === 'true' });
-          } else {
-            const sel = buildSelectorFromArgs(positional, flags, vars);
-            await callExec(op.cmd, { selector: sel, ...(dur ? { durationMs: dur } : {}), returnObserve: flags.observe === 'true' });
+        case 'observe_arm': {
+          await refreshArmStatus();
+          if (flags.snap === 'true' || flags.snap === '1' || positional[0]?.toLowerCase() === 'snap') {
+            await callExec('camera.snapshot', { camera: flags.camera || 'back' });
           }
           break;
         }
-        case 'click': {
-          const pt = resolveMaybeCoordPair(positional, vars, screen);
-          const button = flags.button || 'left';
-          const clicks = flags.clicks ? Number(flags.clicks) : 1;
-          if (pt) {
-            await callExec('click', { x: pt.x, y: pt.y, button, clicks, returnObserve: flags.observe === 'true' });
-          } else {
-            await callExec('click', { selector: buildSelectorFromArgs(positional, flags, vars), button, clicks, returnObserve: flags.observe === 'true' });
-          }
-          break;
-        }
-        case 'burst_tap': {
-          const pt = resolveMaybeCoordPair(positional.slice(0, 2), vars, screen);
-          if (!pt) throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'burst_tap requires x y [count].');
-          const count = Math.max(1, Math.min(50, Number(positional[2] ?? flags.count ?? 5)));
-          const intervalMs = Math.max(0, Math.min(10_000, Number(flags.interval ?? flags.intervalMs ?? 30)));
-          await callExec('combo', { x: pt.x, y: pt.y, count, intervalMs, durationMs: Number(flags.durationMs ?? 25) });
-          break;
-        }
-        case 'hold_until': {
-          const pt = resolveMaybeCoordPair(positional.slice(0, 2), vars, screen);
-          const holdMs = Math.max(100, Math.min(30_000, Number(flags.max ?? flags.ms ?? 2000)));
-          if (pt) {
-            await callExec('long_press', { x: pt.x, y: pt.y, durationMs: holdMs });
-          } else {
-            await callExec('long_press', { selector: buildSelectorFromArgs(positional, flags, vars), durationMs: holdMs });
-          }
-          break;
-        }
-        case 'type':
-        case 'select_all_replace': {
-          const text = interpolateVars(positional[0] ?? flags.text ?? '', vars);
-          const sel = (flags.id || flags.into || flags.desc || flags.ref || flags.class)
-            ? buildSelectorFromArgs(flags.into ? [flags.into] : [], {
-              id: flags.id,
-              desc: flags.desc,
-              ref: flags.ref,
-              class: flags.class,
-              contains: flags.contains,
-            }, vars)
-            : undefined;
-          await callExec('type', {
-            text,
-            ...(sel ? { selector: sel } : {}),
-            clear: op.cmd === 'select_all_replace' ? true : flags.clear === 'true',
-            submit: flags.submit === 'true',
-            ...(flags.mode ? { mode: flags.mode } : {}),
-            returnObserve: flags.observe === 'true',
-          });
-          break;
-        }
-        case 'type_batch': {
-          for (const chunk of positional) {
-            const text = interpolateVars(chunk, vars);
-            await callExec('type', { text, ...(flags.mode ? { mode: flags.mode } : {}), returnObserve: false });
-            if (flags.newline === 'true') await callExec('key', { key: 'ENTER', returnObserve: false });
-          }
-          break;
-        }
-        case 'fill_form': {
-          const fields = parseJsonSafe(interpolateVars(positional[0] || '[]', vars), op.line, 'fill_form');
-          await callExec('fill_form', { fields, submit: flags.submit === 'true' });
-          break;
-        }
-        case 'newline':
-          await callExec('key', { key: 'ENTER' });
-          break;
-        case 'undo':
-          await callExec('key', { key: 'CTRL+Z' });
-          break;
-        case 'redo':
-          await callExec('key', { key: 'CTRL+SHIFT+Z' });
-          break;
-        case 'dismiss_keyboard':
-          await callExec('key', { key: 'BACK' });
-          break;
-        case 'key':
-        case 'hotkey': {
-          const k = interpolateVars(positional[0] || flags.key || '', vars);
-          await callExec('key', { key: k, ...(flags.repeat ? { repeat: Number(flags.repeat) } : {}) });
-          break;
-        }
-        case 'swipe':
-        case 'drag':
-        case 'aim_drag': {
-          const p1 = resolveCoordPair(interpolateVars(positional[0], vars), interpolateVars(positional[1], vars), { width: screen.width, height: screen.height, vars });
-          const p2 = resolveCoordPair(interpolateVars(positional[2], vars), interpolateVars(positional[3], vars), { width: screen.width, height: screen.height, vars });
-          const durationMs = Number(flags.ms ?? flags.durationMs ?? (op.cmd === 'aim_drag' ? 140 : 280));
-          await callExec('swipe', {
-            x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, durationMs,
-            ...(op.cmd === 'drag' ? { holdStartMs: Number(flags.holdStartMs ?? 120), holdEndMs: Number(flags.holdEndMs ?? 120) } : {}),
-            ...(flags.curve ? { curve: Number(flags.curve) } : {}),
-          });
-          break;
-        }
-        case 'move': {
-          const pt = resolveMaybeCoordPair(positional, vars, screen);
-          if (!pt) throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'move requires x y.');
-          await callExec('move', { x: pt.x, y: pt.y, durationMs: Number(flags.ms ?? 150) });
-          break;
-        }
-        case 'scroll': {
-          const direction = positional[0] || flags.direction || 'down';
-          const amount = Number(positional[1] ?? flags.amount ?? 3);
-          await callExec('scroll', { direction, amount });
-          break;
-        }
-        case 'scroll_to':
-        case 'swipe_to_text': {
-          const sel = buildSelectorFromArgs(positional, flags, vars);
-          const dir = flags.direction || 'down';
-          const maxScrolls = Math.max(1, Math.min(25, Number(flags.max ?? 8)));
-          let found = false;
-          for (let s = 0; s <= maxScrolls; s++) {
-            ensureNotAborted();
-            const obs = await refreshObs();
-            if (matchSelectorOnElements(obs?.elements || [], sel).length > 0) {
-              found = true;
-              break;
-            }
-            if (s < maxScrolls) await callExec('scroll', { direction: dir, amount: Number(flags.amount ?? 4) });
-          }
-          vars.found = found;
-          if (!found && flags.optional !== 'true') {
-            throw new ProtocolError(ERROR_CODES.ERR_TARGET_NOT_FOUND, `scroll_to could not find ${JSON.stringify(sel)}.`);
-          }
-          break;
-        }
-        case 'pinch':
-        case 'pinch_zoom': {
-          const scale = Number(positional[0] ?? flags.scale ?? 1.5);
-          const cx = flags.x !== undefined ? Number(flags.x) : Math.round(screen.width / 2);
-          const cy = flags.y !== undefined ? Number(flags.y) : Math.round(screen.height / 2);
-          await callExec('pinch', { x: cx, y: cy, scale, durationMs: Number(flags.ms ?? 280) });
-          break;
-        }
-        case 'clipboard': {
-          const action = positional[0] || 'get';
-          const res = await callExec('clipboard', { action, ...(action === 'set' ? { text: interpolateVars(positional.slice(1).join(' '), vars) } : {}) });
-          if (action === 'get' && res?.text !== undefined) vars.clipboard = res.text;
-          break;
-        }
-        case 'wait': {
-          const q = interpolateVars(positional[0] || flags.text || '', vars);
-          const timeoutMs = Number(flags.timeout ?? flags.timeoutMs ?? 10_000);
-          const res = await callExec('wait_for', {
-            ...(flags.id ? { resourceId: interpolateVars(flags.id, vars) } : {}),
-            ...(flags.pkg ? { packageName: interpolateVars(flags.pkg, vars) } : {}),
-            ...(flags.desc ? { contentDescContains: interpolateVars(flags.desc, vars) } : {}),
-            ...(!flags.id && !flags.pkg && !flags.desc && q ? { textContains: q } : {}),
-            timeoutMs,
-          });
-          if (!res?.found) {
-            throw new ProtocolError(ERROR_CODES.ERR_TIMEOUT, `wait timed out for "${q || JSON.stringify(flags)}".`);
-          }
-          break;
-        }
-        case 'wait_gone': {
-          const q = interpolateVars(positional[0] || flags.text || '', vars);
-          const res = await callExec('wait_for', { textGone: q, timeoutMs: Number(flags.timeout ?? 10_000) });
-          if (!res?.found) throw new ProtocolError(ERROR_CODES.ERR_TIMEOUT, `wait_gone timed out for "${q}".`);
-          break;
-        }
-        case 'wait_stable':
         case 'wait_idle': {
-          const maxMs = Number(flags.timeout ?? flags.ms ?? 3000);
+          const maxMs = Math.max(50, Math.min(30_000, Number(positional[0] ?? flags.timeout ?? 5000) || 5000));
           const deadline = Date.now() + maxMs;
-          let prevH = '';
           while (Date.now() < deadline) {
             ensureNotAborted();
-            const obs = await refreshObs();
-            if (prevH && obs.hash === prevH) break;
-            prevH = obs.hash || '';
-            await callExec('sleep', { durationMs: 80 });
+            const st = await refreshArmStatus();
+            if (!st.moving && !(st.sequencePending > 0)) break;
+            await callExec('sleep', { durationMs: 60 });
           }
-          break;
-        }
-        case 'dismiss_if': {
-          const obs = await refreshObs();
-          const sel = buildSelectorFromArgs(positional, flags, vars);
-          const hits = matchSelectorOnElements(obs?.elements || [], sel);
-          if (hits.length > 0 && hits[0].center) {
-            await callExec('tap', { x: hits[0].center.x, y: hits[0].center.y, returnObserve: false });
-          }
-          break;
-        }
-        case 'back_until_pkg': {
-          const wantPkg = interpolateVars(positional[0] || '', vars).toLowerCase();
-          const maxBack = Math.max(1, Math.min(12, Number(flags.max ?? 5)));
-          for (let i = 0; i < maxBack; i++) {
-            const obs = await refreshObs();
-            if (String(obs.activePackage || '').toLowerCase().includes(wantPkg)) break;
-            await callExec('key', { key: 'BACK', returnObserve: false });
-          }
-          break;
-        }
-        case 'region_hash': {
-          const x = Number(positional[0] ?? flags.x ?? 0);
-          const y = Number(positional[1] ?? flags.y ?? 0);
-          const w = Number(positional[2] ?? flags.w ?? 200);
-          const h = Number(positional[3] ?? flags.h ?? 200);
-          const res = await callExec('region_hash', { x, y, w, h });
-          vars.region_hash = res?.hash || '';
-          break;
-        }
-        case 'watch_region': {
-          const x = Number(positional[0] ?? flags.x ?? 0);
-          const y = Number(positional[1] ?? flags.y ?? 0);
-          const w = Number(positional[2] ?? flags.w ?? 200);
-          const h = Number(positional[3] ?? flags.h ?? 200);
-          const timeoutMs = Number(flags.timeout ?? 5000);
-          const initial = await callExec('region_hash', { x, y, w, h });
-          const deadline = Date.now() + timeoutMs;
-          let changed = false;
-          while (Date.now() < deadline) {
-            ensureNotAborted();
-            await callExec('sleep', { durationMs: 120 });
-            const curr = await callExec('region_hash', { x, y, w, h, prevHash: initial?.hash });
-            if (curr?.changed || (curr?.hash && initial?.hash && curr.hash !== initial.hash)) {
-              changed = true;
-              vars.region_hash = curr.hash;
-              break;
-            }
-          }
-          vars.region_changed = changed;
-          break;
-        }
-        case 'highlight': {
-          const pt = resolveMaybeCoordPair(positional.slice(0, 2), vars, screen);
-          if (pt) await callExec('highlight', { x: pt.x, y: pt.y, durationMs: Number(flags.ms ?? 450) });
-          break;
-        }
-        case 'find':
-        case 'exists':
-        case 'count': {
-          const obs = await refreshObs();
-          const sel = buildSelectorFromArgs(positional, flags, vars);
-          const hits = queryElements(obs?.elements || [], sel);
-          vars.count = hits.length;
-          vars.exists = hits.length > 0;
-          if (op.cmd === 'find' && hits[0]) {
-            vars.found_text = hits[0].text || hits[0].contentDesc || '';
-            vars.found_x = hits[0].center?.x ?? 0;
-            vars.found_y = hits[0].center?.y ?? 0;
-          }
-          break;
-        }
-        case 'extract_text': {
-          const obs = await refreshObs();
-          const sel = buildSelectorFromArgs(positional, flags, vars);
-          const hits = queryElements(obs?.elements || [], sel);
-          vars.extracted = hits.map((h) => h.text || h.contentDesc || '').filter(Boolean).join('\n');
-          break;
-        }
-        case 'get_attr': {
-          const obs = await refreshObs();
-          const attr = flags.attr || positional[1] || 'text';
-          const sel = buildSelectorFromArgs([positional[0]], flags, vars);
-          const hits = queryElements(obs?.elements || [], sel);
-          vars.attr = hits[0] ? String(hits[0][attr] ?? '') : '';
-          break;
-        }
-        case 'dump_table': {
-          const obs = await refreshObs();
-          const rows = extractTableRows(obs?.elements || []);
-          vars.table_rows = rows.length;
-          logs.push({ line: op.line, message: JSON.stringify(rows) });
           break;
         }
         case 'checkpoint': {
-          checkpointObs = await refreshObs();
-          vars.checkpoint_hash = checkpointObs?.hash || '';
+          const st = await refreshArmStatus();
+          checkpoint = { angles: st.angles ? { ...st.angles } : null, estop: Boolean(st.estop), ts: Date.now() };
+          vars.checkpoint_ts = checkpoint.ts;
           break;
         }
-        case 'diff_since': {
-          const curr = await refreshObs();
-          vars.changed = Boolean(checkpointObs && curr.hash !== checkpointObs.hash);
-          break;
-        }
-        case 'assert':
-        case 'assert_text': {
-          const want = interpolateVars(positional[0] || flags.text || '', vars);
-          const obs = await refreshObs();
-          const hits = matchSelectorOnElements(obs?.elements || [], { text: want, contains: true });
-          if (hits.length === 0) throw new ProtocolError(ERROR_CODES.ERR_TARGET_NOT_FOUND, `Assertion failed: "${want}" not visible.`);
-          break;
-        }
-        case 'assert_not_text': {
-          const forbid = interpolateVars(positional[0] || flags.text || '', vars);
-          const obs = await refreshObs();
-          const hits = matchSelectorOnElements(obs?.elements || [], { text: forbid, contains: true });
-          if (hits.length > 0) throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Assertion failed: "${forbid}" is still visible.`);
-          break;
-        }
-        case 'assert_pkg': {
-          const want = interpolateVars(positional[0] || '', vars).toLowerCase();
-          const obs = await refreshObs();
-          if (!String(obs.activePackage || '').toLowerCase().includes(want)) {
-            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Assertion failed: active package "${obs.activePackage}" does not match "${want}".`);
+        case 'assert_angle': {
+          const joint = String(positional[0] || flags.joint || '').toLowerCase();
+          const expected = Math.round(evaluateExpr(interpolateVars(positional[1] ?? flags.expected, vars), { vars }));
+          const tol = Math.max(0, Math.round(Number(flags.tol ?? flags.tolerance ?? 5)));
+          const st = await refreshArmStatus();
+          const actual = Number(st?.angles?.[joint]);
+          if (!Number.isFinite(actual) || Math.abs(actual - expected) > tol) {
+            throw new ProtocolError(
+              ERROR_CODES.ERR_INVALID_PAYLOAD,
+              `Assertion failed: ${joint} angle ${actual} != ${expected} (±${tol}).`,
+            );
           }
           break;
         }
-        case 'assert_changed': {
-          const prev = lastHash;
-          const obs = await refreshObs();
-          if (prev && obs.hash === prev) {
-            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'Assertion failed: screen hash did not change.');
+        case 'assert_estop': {
+          const want = parseBoolArg(interpolateVars(positional[0] ?? 'true', vars), 'assert_estop', op.line);
+          const st = await refreshArmStatus();
+          if (Boolean(st.estop) !== want) {
+            throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `Assertion failed: estop=${Boolean(st.estop)}, expected ${want}.`);
           }
           break;
         }
-        case 'draw':
-        case 'paint': {
-          const rawJson = interpolateVars(positional[0] || '[]', vars);
-          const parsed = parseJsonSafe(rawJson, op.line, 'draw');
-          const drawOps = Array.isArray(parsed) ? parsed : [parsed];
-          const compiledDraw = compileDrawBatch(drawOps, {
-            width: Number(flags.width ?? screen.width),
-            height: Number(flags.height ?? screen.height),
-            batchSize: Number(flags.batchSize ?? 8),
-            gapMs: Number(flags.gapMs ?? 12),
-          });
-          await callExec('draw', {
-            ops: drawOps,
-            strokes: compiledDraw.strokes,
-            batchSize: Number(flags.batchSize ?? 8),
-            gapMs: Number(flags.gapMs ?? 12),
-          });
-          break;
-        }
-        case 'if_visible':
-        case 'if_not_visible': {
-          const visible = await checkVisible(positional, flags);
-          const cond = op.cmd === 'if_visible' ? visible : !visible;
+        case 'if_angle':
+        case 'if_estop':
+        case 'if_moving':
+        case 'if_torch': {
+          const cond = await evalCondition(op, positional);
           if (!cond) {
             pc = (op.elseIndex !== undefined && op.elseIndex !== -1) ? op.elseIndex + 1 : op.endIndex + 1;
             jumped = true;
           }
           break;
         }
-        case 'else': {
+        case 'else':
           pc = op.endIndex + 1;
           jumped = true;
           break;
-        }
-        case 'repeat': {
+        case 'repeat':
           loopStack.push({ type: 'repeat', startIndex: op.index, endIndex: op.endIndex, remaining: op.repeatCount - 1 });
           break;
-        }
-        case 'while_visible':
-        case 'until_visible': {
-          const visible = await checkVisible(positional, flags);
-          const shouldEnter = op.cmd === 'while_visible' ? visible : !visible;
+        case 'while_moving':
+        case 'until_idle': {
+          const st = await refreshArmStatus();
+          const shouldEnter = Boolean(st.moving || st.sequencePending > 0);
           if (!shouldEnter) {
             pc = op.endIndex + 1;
             jumped = true;
           } else {
-            loopStack.push({ type: op.cmd, startIndex: op.index, endIndex: op.endIndex, remaining: op.maxIters - 1, positional, flags });
+            loopStack.push({ type: op.cmd, startIndex: op.index, endIndex: op.endIndex, remaining: op.maxIters - 1 });
           }
           break;
         }
-        case 'try': {
+        case 'try':
           tryStack.push({ catchIndex: op.catchIndex ?? -1, endIndex: op.endIndex });
           break;
-        }
-        case 'catch': {
-          // Reached catch normally (no error) -> skip catch body
+        case 'catch':
           tryStack.pop();
           pc = op.endIndex + 1;
           jumped = true;
           break;
-        }
         case 'break': {
           const loop = loopStack.pop();
           if (loop) {
@@ -1049,12 +773,11 @@ export async function executeOmniScript(source, {
             } else {
               loopStack.pop();
             }
-          } else if (op.blockType === 'while_visible' || op.blockType === 'until_visible') {
+          } else if (op.blockType === 'while_moving' || op.blockType === 'until_idle') {
             const top = loopStack[loopStack.length - 1];
             if (top && top.startIndex === op.startIndex && top.remaining > 0) {
-              const visible = await checkVisible(top.positional, top.flags);
-              const keepGoing = op.blockType === 'while_visible' ? visible : !visible;
-              if (keepGoing) {
+              const st = await refreshArmStatus();
+              if (Boolean(st.moving || st.sequencePending > 0)) {
                 top.remaining -= 1;
                 pc = top.startIndex + 1;
                 jumped = true;
@@ -1080,7 +803,7 @@ export async function executeOmniScript(source, {
       } else {
         throw new ProtocolError(
           err?.code || ERROR_CODES.ERR_INTERNAL,
-          `OmniScript line ${op.line} (${op.cmd}): ${err?.message || String(err)}`,
+          `OmniArmScript line ${op.line} (${op.cmd}): ${err?.message || String(err)}`,
           { line: op.line, cmd: op.cmd, ...(err?.details ? { details: err.details } : {}) },
         );
       }
@@ -1113,67 +836,41 @@ export async function executeOmniScript(source, {
     overheadMs: Number(Math.max(0, totalMs - totalIpcMs).toFixed(2)),
     vars,
     logs,
-    lastHash,
-    lastObserve: lastObs,
+    lastArmStatus,
+    lastCameraStatus,
+    checkpoint,
     ...(profile ? { profile: { steps: stepProfiles, slowestStep } } : {}),
   };
 }
 
 /**
- * Converts a recorded action history list into clean, reusable OmniScript lines.
+ * Converts a recorded daemon action history list into clean OmniArmScript lines.
  */
-export function historyToOmniScript(events = [], { title = 'Recorded OmniScript' } = {}) {
+export function historyToOmniScript(events = [], { title = 'Recorded OmniArmScript' } = {}) {
   const lines = [`# ${title}`];
   for (const ev of events) {
     const p = ev.params || {};
     switch (ev.action) {
-      case 'launch':
-        lines.push(`launch "${p.packageName || p.app || p.component || ''}"`);
+      case 'arm.move': {
+        const parts = JOINT_NAMES.filter((j) => p[j] !== undefined).map((j) => `${j}=${p[j]}`);
+        if (parts.length > 0) lines.push(`arm_move ${parts.join(' ')}`);
         break;
-      case 'open_url':
-        lines.push(`open_url "${p.url || ''}"`);
-        break;
-      case 'tap':
-      case 'long_press':
-        if (p.selector?.text) lines.push(`${ev.action} "${p.selector.text}"`);
-        else if (p.selector?.resourceId) lines.push(`${ev.action} id=${p.selector.resourceId}`);
-        else if (p.selector?.contentDesc) lines.push(`${ev.action} desc="${p.selector.contentDesc}"`);
-        else if (Number.isFinite(p.x) && Number.isFinite(p.y)) lines.push(`${ev.action} ${p.x} ${p.y}`);
-        break;
-      case 'click':
-        if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
-          lines.push(`click ${p.x} ${p.y}${p.button && p.button !== 'left' ? ` button=${p.button}` : ''}`);
-        } else if (p.selector?.text) {
-          lines.push(`click "${p.selector.text}"`);
-        }
-        break;
-      case 'type':
-        lines.push(`type ${JSON.stringify(p.text || '')}${p.clear ? ' clear=true' : ''}${p.submit ? ' submit=true' : ''}`);
-        break;
-      case 'key':
-        lines.push(`key ${p.key || 'ENTER'}`);
-        break;
-      case 'swipe':
-        lines.push(`swipe ${p.x1} ${p.y1} ${p.x2} ${p.y2} ms=${p.durationMs ?? 280}`);
-        break;
-      case 'scroll':
-        lines.push(`scroll ${p.direction || 'down'} ${p.amount ?? 3}`);
-        break;
-      case 'wait_for':
-        if (p.textContains || p.text) lines.push(`wait "${p.textContains || p.text}"`);
-        break;
-      case 'observe':
-        lines.push('observe format=dense');
-        break;
-      case 'draw':
-        if (Array.isArray(p.ops)) lines.push(`draw ${JSON.stringify(p.ops)}`);
-        break;
-      default:
-        break;
+      }
+      case 'arm.home': lines.push('arm_home'); break;
+      case 'arm.center_seq': lines.push('arm_center_seq'); break;
+      case 'arm.sweep_test': lines.push('arm_sweep_test'); break;
+      case 'arm.wave': lines.push('arm_wave'); break;
+      case 'arm.demo': lines.push('arm_demo'); break;
+      case 'arm.grip': lines.push(`arm_grip ${p.state || p.angle || 'open'}`); break;
+      case 'arm.pose': lines.push(`arm_pose ${p.name || 'home'}`); break;
+      case 'arm.interrupt': lines.push('arm_interrupt'); break;
+      case 'arm.estop': lines.push(p.action === 'clear' ? 'arm_resume' : 'arm_estop'); break;
+      case 'arm.led': lines.push(`arm_led ${p.on ? 'on' : 'off'}`); break;
+      case 'arm.speed': lines.push(`arm_speed ${p.level || 'normal'}`); break;
+      case 'camera.torch': lines.push(`torch ${p.on ? 'on' : 'off'}`); break;
+      case 'camera.snapshot': lines.push(`snap ${p.camera || 'back'}`); break;
+      default: break;
     }
   }
   return `${lines.join('\n')}\n`;
 }
-
-// Re-export computeObservationHash for convenience in script tests
-export { computeObservationHash };

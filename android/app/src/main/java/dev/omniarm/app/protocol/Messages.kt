@@ -25,6 +25,7 @@ object ErrorCodes {
     const val ERR_ESTOP_ACTIVE = "ERR_ESTOP_ACTIVE"
     const val ERR_QUEUE_FULL = "ERR_QUEUE_FULL"
     const val ERR_USER_DENIED = "ERR_USER_DENIED"
+    const val ERR_CAMERA_PERMISSION = "ERR_CAMERA_PERMISSION"
     const val ERR_INVALID_PAYLOAD = "ERR_INVALID_PAYLOAD"
     const val ERR_UNKNOWN_COMMAND = "ERR_UNKNOWN_COMMAND"
     const val ERR_UNSUPPORTED = "ERR_UNSUPPORTED"
@@ -40,6 +41,8 @@ object Capabilities {
         "arm.center_seq",
         "arm.sweep_test",
         "arm.wave",
+        "arm.demo",
+        "arm.pinmap",
         "arm.grip",
         "arm.pose",
         "arm.sequence",
@@ -47,10 +50,14 @@ object Capabilities {
         "arm.estop",
         "arm.stop",
         "arm.led",
+        "arm.speed",
         "arm.calibrate",
         "camera.torch",
+        "camera.torch_status",
+        "camera.status",
         "camera.snapshot",
         "camera.stream_frame",
+        "device_info",
     )
 }
 
