@@ -129,3 +129,33 @@ test('security hardening blocks prototype pollution, invalid pose names, and unb
   }
   assert.ok(Object.keys(arm.poses).length <= 32);
 });
+
+test('sequential center 90, sweep test, wave, and camera.torch work as specified', () => {
+  assert.doesNotThrow(() => validateCommandParams('camera.torch', { on: true }));
+  assert.doesNotThrow(() => validateCommandParams('camera.torch', { on: false }));
+  assert.throws(() => validateCommandParams('camera.torch', { on: 'yes' }));
+  assert.doesNotThrow(() => validateCommandParams('arm.center_seq', { interrupt: true }));
+  assert.doesNotThrow(() => validateCommandParams('arm.sweep_test', {}));
+  assert.doesNotThrow(() => validateCommandParams('arm.wave', {}));
+
+  const arm = new VirtualArm({ initialAngles: { base: 40, shoulder: 130, elbow: 50, claw: 120 } });
+  const seqRes = arm.execute('arm.center_seq');
+  assert.equal(seqRes.target.base, 90);
+  // Only base changes first; shoulder/elbow/claw wait their turn to avoid brownout current spike
+  assert.equal(seqRes.target.shoulder, 130);
+  assert.equal(seqRes.target.elbow, 50);
+  assert.equal(seqRes.target.claw, 120);
+  assert.equal(seqRes.sequencePending, 3);
+
+  // Advance enough time to complete all 4 joints sequentially
+  arm.tick(10_000);
+  assert.deepEqual(arm.getAngles(), { base: 90, shoulder: 90, elbow: 90, claw: 90 });
+  assert.equal(arm.isMoving(), false);
+  assert.equal(arm.getStatus().sequencePending, 0);
+
+  const waveRes = arm.execute('arm.wave');
+  assert.equal(waveRes.sequencePending, 4);
+  const sweepRes = arm.execute('arm.sweep_test', { interrupt: true });
+  assert.equal(sweepRes.activeTask.command, 'arm.sweep_test');
+  assert.equal(sweepRes.sequencePending, 11);
+});

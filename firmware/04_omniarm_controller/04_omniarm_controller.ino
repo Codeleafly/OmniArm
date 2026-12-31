@@ -1,11 +1,11 @@
 // ============================================================
 // Stage 4: OmniArm Hardened Wi-Fi AP Controller (http://192.168.4.1)
-// Security Features:
-//   - Unique MAC-suffixed AP SSID (OmniArm-XXXX) + limited max clients
-//   - Strict integer parsing (rejects malformed/out-of-range inputs)
-//   - Constant-time optional X-OmniArm-Token verification (E-STOP always works)
-//   - HTTP security headers (nosniff, no-store, DENY framing)
-//   - Preemptive INTERRUPT (/api/interrupt) + E-STOP (/api/estop)
+// Circuit Reference: circuit_images/ (38-Pin ESP32-WROOM-32, No Purple Board)
+//   BASE     -> GPIO 18 (D18, Right) | Orange=Signal, Red=+5V, Brown=GND
+//   SHOULDER -> GPIO 19 (D19, Right)
+//   ELBOW    -> GPIO 23 (D23, Right)
+//   CLAW     -> GPIO 25 (D25, Left)
+//   1000uF Cap across +5V & GND | Common GND (ESP32 GND -> - rail)
 // ============================================================
 
 #include <WiFi.h>
@@ -38,23 +38,25 @@ const char INDEX_HTML[] PROGMEM = R"HTML(
   .card{background:#1c1c22;border-radius:12px;padding:12px;margin:10px 0}
   input[type=range]{width:100%}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-  button{flex:1;padding:12px;border:none;border-radius:10px;font-weight:700;cursor:pointer}
+  button{flex:1;min-width:110px;padding:11px;border:none;border-radius:10px;font-weight:700;cursor:pointer}
   .stop{background:#e53935;color:#fff}
   .int{background:#fb8c00;color:#111}
   .ok{background:#2e7d32;color:#fff}
   .alt{background:#3949ab;color:#fff}
+  .sec{background:#455a64;color:#fff}
+  small{color:#aaa}
 </style>
 </head>
 <body>
   <h2>OmniArm 4-DOF Control</h2>
   <div class="card">
-    <label>Base (D18): <span id="vb">90</span>&deg;</label>
+    <label>Base (D18, Right): <span id="vb">90</span>&deg;</label>
     <input id="b" type="range" min="10" max="170" value="90" oninput="send()">
-    <label>Shoulder (D19): <span id="vs">90</span>&deg;</label>
+    <label>Shoulder (D19, Right): <span id="vs">90</span>&deg;</label>
     <input id="s" type="range" min="20" max="160" value="90" oninput="send()">
-    <label>Elbow (D23): <span id="ve">90</span>&deg;</label>
+    <label>Elbow (D23, Right): <span id="ve">90</span>&deg;</label>
     <input id="e" type="range" min="20" max="160" value="90" oninput="send()">
-    <label>Claw (D25): <span id="vc">90</span>&deg;</label>
+    <label>Claw (D25, Left): <span id="vc">90</span>&deg;</label>
     <input id="c" type="range" min="35" max="135" value="90" oninput="send()">
   </div>
   <div class="row">
@@ -63,9 +65,19 @@ const char INDEX_HTML[] PROGMEM = R"HTML(
     <button class="ok" onclick="fetch('/api/estop?action=clear')">RESUME</button>
   </div>
   <div class="row">
+    <button class="alt" onclick="fetch('/api/center-seq')">1-by-1 90&deg;</button>
+    <button class="alt" onclick="fetch('/api/sweep-test')">WIRING TEST</button>
     <button class="alt" onclick="fetch('/api/home')">HOME 90&deg;</button>
-    <button class="alt" onclick="fetch('/api/demo')">PICK &amp; DROP</button>
   </div>
+  <div class="row">
+    <button class="sec" onclick="fetch('/api/grip?state=open')">OPEN CLAW</button>
+    <button class="sec" onclick="fetch('/api/grip?state=close')">CLOSE CLAW</button>
+  </div>
+  <div class="row">
+    <button class="sec" onclick="fetch('/api/wave')">WAVE DEMO</button>
+    <button class="sec" onclick="fetch('/api/demo')">PICK &amp; DROP</button>
+  </div>
+  <div class="card"><small>SG92R 180&deg; ONLY | 1000uF Cap on +5V/- | Common GND | 5V/2A+</small></div>
 <script>
 let t=0;
 function send(){
@@ -85,7 +97,6 @@ void addSecurityHeaders() {
   server.sendHeader("Referrer-Policy", "no-referrer");
 }
 
-// Constant-time string comparison to prevent timing side-channels on API token.
 bool constantTimeEquals(const String& a, const char* b) {
   size_t lenA = a.length();
   size_t lenB = strlen(b);
@@ -114,7 +125,6 @@ bool authorizeRequest() {
   return true;
 }
 
-// Strict integer parser: rejects non-digits, empty strings, and out-of-range values.
 bool parseStrictAngle(const String& raw, int& outVal) {
   if (raw.length() == 0 || raw.length() > 3) return false;
   for (size_t i = 0; i < raw.length(); i++) {
@@ -149,6 +159,7 @@ void sendStatusJson(bool interrupted = false) {
         + ",\"claw\":" + String(arm.currentAngle(3)) + "},";
   json += "\"moving\":" + String(arm.isMoving() ? "true" : "false") + ",";
   json += "\"estop\":" + String(arm.isEstop() ? "true" : "false") + ",";
+  json += "\"ledOn\":" + String(arm.isLedOn() ? "true" : "false") + ",";
   json += "\"queuePending\":" + String(arm.queuePending()) + ",";
   json += "\"interruptCount\":" + String(arm.interruptCount()) + ",";
   json += "\"interrupted\":" + String(interrupted ? "true" : "false") + ",";
@@ -162,7 +173,6 @@ void setup() {
   Serial.begin(115200);
   arm.begin();
 
-  // Derive unique AP SSID suffix from hardware eFuse MAC
   uint64_t mac = ESP.getEfuseMac();
   char ssid[32];
   snprintf(ssid, sizeof(ssid), "%s-%04X", OMNIARM_AP_SSID_PREFIX, (uint16_t)(mac & 0xFFFF));
@@ -187,6 +197,16 @@ void setup() {
     sendStatusJson(false);
   });
 
+  server.on("/api/pinmap", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    addSecurityHeaders();
+    server.send(200, "application/json",
+      "{\"ok\":true,\"board\":\"ESP32-WROOM-32-38pin\",\"servo\":\"SG92R-180\","
+      "\"pins\":{\"base\":18,\"shoulder\":19,\"elbow\":23,\"claw\":25,\"led\":2},"
+      "\"sides\":{\"base\":\"right\",\"shoulder\":\"right\",\"elbow\":\"right\",\"claw\":\"left\"},"
+      "\"power\":{\"rail\":\"5V/2A+\",\"capacitor\":\"1000uF\",\"commonGnd\":true}}");
+  });
+
   server.on("/api/move", HTTP_GET, []() {
     if (!authorizeRequest()) return;
     int b, s, e, c;
@@ -208,6 +228,54 @@ void setup() {
     if (!authorizeRequest()) return;
     arm.goHome(true);
     sendStatusJson(true);
+  });
+
+  // Safe 1-by-1 90-degree auto-calibration
+  server.on("/api/center-seq", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    arm.enqueueSequentialCenter90(true);
+    sendStatusJson(true);
+  });
+
+  // Wiring check sequence (verifies D18, D19, D23, D25 one-by-one)
+  server.on("/api/sweep-test", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    arm.enqueueSweepTest(true);
+    sendStatusJson(true);
+  });
+
+  server.on("/api/wave", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    arm.enqueueWaveDemo(true);
+    sendStatusJson(true);
+  });
+
+  server.on("/api/grip", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    String state = server.hasArg("state") ? server.arg("state") : "open";
+    if (state == "open") arm.setTarget(-1, -1, -1, CLAW_OPEN_DEG, true);
+    else if (state == "close") arm.setTarget(-1, -1, -1, CLAW_CLOSE_DEG, true);
+    else { sendBadRequest("state must be open or close."); return; }
+    sendStatusJson(true);
+  });
+
+  server.on("/api/led", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    String on = server.hasArg("on") ? server.arg("on") : "0";
+    if (on == "1" || on == "true") arm.setLed(true);
+    else if (on == "0" || on == "false") arm.setLed(false);
+    else { sendBadRequest("on must be 1 or 0."); return; }
+    sendStatusJson(false);
+  });
+
+  server.on("/api/speed", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
+    String level = server.hasArg("level") ? server.arg("level") : "normal";
+    if (level == "slow") arm.setSpeed(1, 25);
+    else if (level == "normal") arm.setSpeed(2, 15);
+    else if (level == "fast") arm.setSpeed(4, 10);
+    else { sendBadRequest("level must be slow, normal, or fast."); return; }
+    sendStatusJson(false);
   });
 
   server.on("/api/interrupt", HTTP_GET, []() {

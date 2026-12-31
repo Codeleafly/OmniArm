@@ -80,12 +80,16 @@ export const DEVICE_COMMANDS = new Set([
   'arm.sequence',
   'arm.draw',
   'arm.calibrate',
+  'arm.center_seq',
+  'arm.sweep_test',
+  'arm.wave',
   'arm.stop',
   'arm.interrupt',
   'arm.estop',
   'arm.led',
   'camera.snapshot',
   'camera.stream_frame',
+  'camera.torch',
 ]);
 
 export const MODIFIER_KEYS = new Set([
@@ -1477,6 +1481,9 @@ export function validateCommandParams(command, params = {}) {
     }
     case 'arm.status':
     case 'arm.home':
+    case 'arm.center_seq':
+    case 'arm.sweep_test':
+    case 'arm.wave':
     case 'arm.stop':
       assertOptionalBoolean(params.interrupt, 'interrupt');
       break;
@@ -1556,7 +1563,18 @@ export function validateCommandParams(command, params = {}) {
         if (!isPlainObject(params.nextCommand) || typeof params.nextCommand.command !== 'string') {
           throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.interrupt "nextCommand" must be { command, params? }.');
         }
-        const allowedNext = new Set(['arm.move', 'arm.home', 'arm.grip', 'arm.pose', 'arm.sequence', 'arm.stop', 'arm.led']);
+        const allowedNext = new Set([
+          'arm.move',
+          'arm.home',
+          'arm.center_seq',
+          'arm.sweep_test',
+          'arm.wave',
+          'arm.grip',
+          'arm.pose',
+          'arm.sequence',
+          'arm.stop',
+          'arm.led',
+        ]);
         if (!allowedNext.has(params.nextCommand.command)) {
           throw new ProtocolError(
             ERROR_CODES.ERR_INVALID_PAYLOAD,
@@ -1595,6 +1613,12 @@ export function validateCommandParams(command, params = {}) {
     case 'arm.led': {
       if (typeof params.on !== 'boolean') {
         throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.led requires boolean "on".');
+      }
+      break;
+    }
+    case 'camera.torch': {
+      if (typeof params.on !== 'boolean') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'camera.torch requires boolean "on".');
       }
       break;
     }

@@ -117,6 +117,47 @@ public:
     return setTarget(HOME_ANGLE_DEG, HOME_ANGLE_DEG, HOME_ANGLE_DEG, HOME_ANGLE_DEG, preempt);
   }
 
+  // Safe 1-by-1 90-degree calibration (prevents 4-servo startup current spike / brownout)
+  bool enqueueSequentialCenter90(bool preempt = true) {
+    const PoseStep seq[] = {
+      { HOME_ANGLE_DEG, -1, -1, -1, 500 }, // 1. BASE (D18)
+      { -1, HOME_ANGLE_DEG, -1, -1, 500 }, // 2. SHOULDER (D19)
+      { -1, -1, HOME_ANGLE_DEG, -1, 500 }, // 3. ELBOW (D23)
+      { -1, -1, -1, HOME_ANGLE_DEG, 500 }, // 4. CLAW (D25)
+    };
+    return enqueueSequence(seq, 4, preempt);
+  }
+
+  // Per-joint wiring verification test (verifies D18/D19/D23/D25 match physical servos)
+  bool enqueueSweepTest(bool preempt = true) {
+    const PoseStep seq[] = {
+      { 110, -1, -1, -1, 250 }, { 70, -1, -1, -1, 250 }, { 90, -1, -1, -1, 250 },
+      { -1, 105, -1, -1, 250 }, { -1, 75, -1, -1, 250 }, { -1, 90, -1, -1, 250 },
+      { -1, -1, 110, -1, 250 }, { -1, -1, 70, -1, 250 }, { -1, -1, 90, -1, 250 },
+      { -1, -1, -1, 50, 250 },  { -1, -1, -1, 115, 250 },{ -1, -1, -1, 90, 250 },
+    };
+    return enqueueSequence(seq, 12, preempt);
+  }
+
+  // Fun Science Day wave demo
+  bool enqueueWaveDemo(bool preempt = true) {
+    const PoseStep seq[] = {
+      { 90,  60, 120,  45, 200 },
+      {115,  60, 105, 110, 200 },
+      { 65,  60, 125,  45, 200 },
+      {115,  60, 105, 110, 200 },
+      { 90,  90,  90,  90, 200 },
+    };
+    return enqueueSequence(seq, 5, preempt);
+  }
+
+  void setLed(bool on) {
+    ledOn_ = on;
+    digitalWrite(PIN_STATUS_LED, on ? HIGH : LOW);
+  }
+
+  bool isLedOn() const { return ledOn_; }
+
   bool enqueueSequence(const PoseStep* steps, uint8_t count, bool preempt = true) {
     if (estop_ || count == 0) return false;
     if (preempt) interrupt();
@@ -198,6 +239,7 @@ private:
 
   bool estop_ = false;
   bool paused_ = false;
+  bool ledOn_ = false;
   uint32_t epoch_ = 0;
   uint32_t interruptCount_ = 0;
 };

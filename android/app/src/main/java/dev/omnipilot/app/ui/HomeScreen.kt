@@ -24,26 +24,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.omnipilot.app.BuildConfig
 
 data class ArmUiState(
     val esp32Url: String = "http://192.168.4.1",
+    val apiToken: String = "",
     val base: Float = 90f,
     val shoulder: Float = 90f,
     val elbow: Float = 90f,
     val claw: Float = 90f,
     val cameraGranted: Boolean = false,
+    val torchOn: Boolean = false,
+    val ledOn: Boolean = false,
     val estop: Boolean = false,
-    val statusText: String = "Ready — connect phone to OmniArm-AP",
+    val speedLevel: String = "normal",
+    val telemetryLine: String = "Angles: — | Queue: 0 | Interrupts: 0",
+    val statusText: String = "Ready — connect phone to OmniArm-XXXX AP",
 )
 
 @Composable
 fun OmniArmHomeScreen(
     state: ArmUiState,
     onUrlChange: (String) -> Unit,
+    onTokenChange: (String) -> Unit,
     onJointChange: (joint: String, value: Float) -> Unit,
     onRequestCamera: () -> Unit,
+    onToggleTorch: () -> Unit,
+    onToggleLed: () -> Unit,
+    onCenterSeq: () -> Unit,
+    onSweepTest: () -> Unit,
+    onWaveDemo: () -> Unit,
+    onGrip: (state: String) -> Unit,
+    onSpeedChange: (level: String) -> Unit,
+    onRefreshStatus: () -> Unit,
     onInterrupt: () -> Unit,
     onEstopEngage: () -> Unit,
     onEstopClear: () -> Unit,
@@ -73,7 +88,7 @@ fun OmniArmHomeScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "4-DOF Robotic Arm + External Camera",
+                        text = "4-DOF Arm + External Camera & Torch",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -85,63 +100,135 @@ fun OmniArmHomeScreen(
                 )
             }
 
+            // Connection & Security Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ESP32 Controller Endpoint", style = MaterialTheme.typography.titleSmall)
+                    Text("ESP32 Secure Endpoint", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(
                         value = state.esp32Url,
                         onValueChange = onUrlChange,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("AP URL (default http://192.168.4.1)") },
+                        label = { Text("AP URL (http://192.168.4.1)") },
+                    )
+                    OutlinedTextField(
+                        value = state.apiToken,
+                        onValueChange = onTokenChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Optional X-OmniArm-Token") },
                     )
                     Text(
                         text = state.statusText,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (state.estop) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("External Camera (Overhead Eye)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = if (state.cameraGranted) {
-                            "Camera permission granted — mount phone outside to see full arm."
-                        } else {
-                            "Grant camera access so AI agents can visually observe the arm."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = state.telemetryLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    if (!state.cameraGranted) {
-                        OutlinedButton(onClick = onRequestCamera) {
-                            Text("Grant Camera Permission")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onRefreshStatus, modifier = Modifier.weight(1f)) {
+                            Text("REFRESH")
+                        }
+                        OutlinedButton(onClick = onToggleLed, modifier = Modifier.weight(1f)) {
+                            Text(if (state.ledOn) "LED D2: ON" else "LED D2: OFF")
                         }
                     }
                 }
             }
 
+            // External Camera & Flashlight Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("External Camera & AI Flashlight", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = if (state.cameraGranted) {
+                            "Mount phone outside/above so AI sees full arm + workspace."
+                        } else {
+                            "Grant camera access for external vision & lighting control."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!state.cameraGranted) {
+                            OutlinedButton(onClick = onRequestCamera, modifier = Modifier.weight(1f)) {
+                                Text("GRANT CAMERA")
+                            }
+                        }
+                        Button(
+                            onClick = onToggleTorch,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.torchOn) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            ),
+                        ) {
+                            Text(if (state.torchOn) "FLASHLIGHT: ON" else "FLASHLIGHT: OFF")
+                        }
+                    }
+                }
+            }
+
+            // Joint Sliders Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Joint Controls (SG92R 180° — Soft Clamped)", style = MaterialTheme.typography.titleSmall)
-                    JointSlider("BASE (D18)", state.base, 10f..170f) { onJointChange("base", it) }
-                    JointSlider("SHOULDER (D19)", state.shoulder, 20f..160f) { onJointChange("shoulder", it) }
-                    JointSlider("ELBOW (D23)", state.elbow, 20f..160f) { onJointChange("elbow", it) }
-                    JointSlider("CLAW (D25)", state.claw, 35f..135f) { onJointChange("claw", it) }
+                    JointSlider("BASE (D18 • Right)", state.base, 10f..170f) { onJointChange("base", it) }
+                    JointSlider("SHOULDER (D19 • Right)", state.shoulder, 20f..160f) { onJointChange("shoulder", it) }
+                    JointSlider("ELBOW (D23 • Right)", state.elbow, 20f..160f) { onJointChange("elbow", it) }
+                    JointSlider("CLAW (D25 • Left)", state.claw, 35f..135f) { onJointChange("claw", it) }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onGrip("open") }, modifier = Modifier.weight(1f)) { Text("OPEN") }
+                        OutlinedButton(onClick = { onGrip("close") }, modifier = Modifier.weight(1f)) { Text("CLOSE") }
+                    }
                 }
             }
 
+            // Calibration & Sequences Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Auto Calibration & Sequences", style = MaterialTheme.typography.titleSmall)
+                    Button(onClick = onCenterSeq, modifier = Modifier.fillMaxWidth()) {
+                        Text("AUTO 1-BY-1 CENTER 90° (SAFE)")
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onSweepTest, modifier = Modifier.weight(1f)) { Text("WIRING TEST") }
+                        OutlinedButton(onClick = onHome, modifier = Modifier.weight(1f)) { Text("HOME 90°") }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onWaveDemo, modifier = Modifier.weight(1f)) { Text("WAVE DEMO") }
+                        OutlinedButton(onClick = onDemoPickDrop, modifier = Modifier.weight(1f)) { Text("PICK & DROP") }
+                    }
+                    Text("Speed: ${state.speedLevel.uppercase()}", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onSpeedChange("slow") }, modifier = Modifier.weight(1f)) { Text("SLOW") }
+                        OutlinedButton(onClick = { onSpeedChange("normal") }, modifier = Modifier.weight(1f)) { Text("NORMAL") }
+                        OutlinedButton(onClick = { onSpeedChange("fast") }, modifier = Modifier.weight(1f)) { Text("FAST") }
+                    }
+                }
+            }
+
+            // Preemptive Interrupt & Emergency Stop
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onInterrupt,
@@ -157,21 +244,28 @@ fun OmniArmHomeScreen(
                 ) {
                     Text("E-STOP")
                 }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEstopClear, modifier = Modifier.weight(1f)) {
                     Text("RESUME")
                 }
-                OutlinedButton(onClick = onHome, modifier = Modifier.weight(1f)) {
-                    Text("HOME 90°")
-                }
-                OutlinedButton(onClick = onDemoPickDrop, modifier = Modifier.weight(1f)) {
-                    Text("DEMO")
+            }
+
+            // Circuit Wiring Reference (Matches circuit_images/ 100%)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Circuit Reference (ESP32-WROOM-32 38-Pin)", style = MaterialTheme.typography.titleSmall)
+                    Text("• No Purple Board — ESP32 sits beside 400-pt breadboard", style = MaterialTheme.typography.bodySmall)
+                    Text("• BASE (1): D18 (Right) | SHOULDER (2): D19 (Right)", style = MaterialTheme.typography.bodySmall)
+                    Text("• ELBOW (3): D23 (Right) | CLAW (4): D25 (Left)", style = MaterialTheme.typography.bodySmall)
+                    Text("• Servo Orange/Yellow=Signal | Red=+5V | Brown=GND", style = MaterialTheme.typography.bodySmall)
+                    Text("• 1000µF Cap: Long(+)->+5V | Stripe(-)->GND | Common GND", style = MaterialTheme.typography.bodySmall)
+                    Text("• Power: External 5V/2A+ | SG92R 180° ONLY (never 360°)", style = MaterialTheme.typography.bodySmall)
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

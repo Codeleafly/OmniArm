@@ -271,6 +271,48 @@ export class VirtualArm {
         this.activeTask = { command, epoch: this.taskEpoch };
         return this.getStatus();
       }
+      case 'arm.center_seq': {
+        // Sequential 1-by-1 90 deg calibration: avoids simultaneous 4-servo peak current dip
+        const seq = [
+          { base: 90, holdMs: 500 },
+          { shoulder: 90, holdMs: 500 },
+          { elbow: 90, holdMs: 500 },
+          { claw: 90, holdMs: 500 },
+        ];
+        this.sequenceQueue = seq.slice(1);
+        this.holdRemainingMs = seq[0].holdMs;
+        this._applyMoveTarget(seq[0]);
+        this.activeTask = { command, totalSteps: seq.length, stepIndex: 0, epoch: this.taskEpoch };
+        return this.getStatus();
+      }
+      case 'arm.sweep_test': {
+        // Safe per-joint nudge test to verify D18/D19/D23/D25 wiring matches physical motors
+        const seq = [
+          { base: 110, holdMs: 250 }, { base: 70, holdMs: 250 }, { base: 90, holdMs: 250 },
+          { shoulder: 105, holdMs: 250 }, { shoulder: 75, holdMs: 250 }, { shoulder: 90, holdMs: 250 },
+          { elbow: 110, holdMs: 250 }, { elbow: 70, holdMs: 250 }, { elbow: 90, holdMs: 250 },
+          { claw: 50, holdMs: 250 }, { claw: 115, holdMs: 250 }, { claw: 90, holdMs: 250 },
+        ];
+        this.sequenceQueue = seq.slice(1);
+        this.holdRemainingMs = seq[0].holdMs;
+        this._applyMoveTarget(seq[0]);
+        this.activeTask = { command, totalSteps: seq.length, stepIndex: 0, epoch: this.taskEpoch };
+        return this.getStatus();
+      }
+      case 'arm.wave': {
+        const seq = [
+          { base: 90, shoulder: 60, elbow: 120, claw: 45, holdMs: 200 },
+          { base: 115, shoulder: 60, elbow: 105, claw: 110, holdMs: 200 },
+          { base: 65, shoulder: 60, elbow: 125, claw: 45, holdMs: 200 },
+          { base: 115, shoulder: 60, elbow: 105, claw: 110, holdMs: 200 },
+          { base: 90, shoulder: 90, elbow: 90, claw: 90, holdMs: 200 },
+        ];
+        this.sequenceQueue = seq.slice(1);
+        this.holdRemainingMs = seq[0].holdMs;
+        this._applyMoveTarget(seq[0]);
+        this.activeTask = { command, totalSteps: seq.length, stepIndex: 0, epoch: this.taskEpoch };
+        return this.getStatus();
+      }
       case 'arm.move': {
         this.sequenceQueue = [];
         this.holdRemainingMs = 0;
