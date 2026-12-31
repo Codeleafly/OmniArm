@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir -p esp32_dist
           TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
-          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller 05_autoconnect_client; do
+          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller; do
             arduino-cli compile \
               --fqbn esp32:esp32:esp32:PartitionScheme=default \
               --library firmware/libraries/OmniArmCore \

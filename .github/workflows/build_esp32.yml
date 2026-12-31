@@ -43,7 +43,7 @@ jobs:
       - name: Compile OmniArm sketches and trim 0xFF padding (compact 0x0 merged .bin)
         run: |
           mkdir -p build_out
-          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller 05_autoconnect_client; do
+          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller; do
             echo "=== Compiling ${sketch} (default partition) ==="
             arduino-cli compile \
               --fqbn esp32:esp32:esp32:PartitionScheme=default \
