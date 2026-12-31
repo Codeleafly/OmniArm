@@ -5,6 +5,9 @@ on:
     branches: ["main", "feat/**", "fix/**", "docs/**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   cli-test:
     runs-on: ubuntu-latest
@@ -59,7 +62,8 @@ jobs:
           DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ] && [ -n "$DEBUG_KEYSTORE_PASSWORD" ] && [ -n "$DEBUG_KEY_ALIAS" ] && [ -n "$DEBUG_KEY_PASSWORD" ]; then
-            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/debug-ci.keystore"
+            umask 077
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/debug-ci.keystore"
             chmod 600 "${{ runner.temp }}/debug-ci.keystore"
             echo "ANDROID_DEBUG_KEYSTORE_PATH=${{ runner.temp }}/debug-ci.keystore" >> "$GITHUB_ENV"
             echo "ANDROID_DEBUG_KEYSTORE_PASSWORD=$DEBUG_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"

@@ -39,6 +39,19 @@ constexpr int CLAW_CLOSE_DEG   = 120;
 constexpr uint8_t  DEFAULT_STEP_DEG      = 2;
 constexpr uint32_t DEFAULT_STEP_DELAY_MS = 15;
 
-// Standalone Wi-Fi AP Defaults (Stage 4: http://192.168.4.1)
-constexpr char OMNIARM_AP_SSID[] = "OmniArm-AP";
-constexpr char OMNIARM_AP_PASS[] = "omniarm123"; // min 8 chars for WPA2
+// Security & Failsafe Defaults
+// IMPORTANT: Override OMNIARM_AP_PASS & OMNIARM_API_TOKEN via build flags or local header
+// before public exhibition! Never commit real passwords/tokens to Git.
+#ifndef OMNIARM_AP_SSID_PREFIX
+#define OMNIARM_AP_SSID_PREFIX "OmniArm"
+#endif
+
+#ifndef OMNIARM_AP_PASS
+#define OMNIARM_AP_PASS "ChangeMe-OmniArm90"
+#endif
+
+#ifndef OMNIARM_API_TOKEN
+#define OMNIARM_API_TOKEN "" // Empty = local AP-only demo; set non-empty to require X-OmniArm-Token
+#endif
+
+constexpr uint32_t OMNIARM_MAX_CLIENTS = 2;

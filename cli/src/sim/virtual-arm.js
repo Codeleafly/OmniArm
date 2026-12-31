@@ -28,11 +28,14 @@ export const DEFAULT_SOFT_LIMITS = Object.freeze({
   claw: { min: 35, max: 135 },
 });
 
+export const MAX_SAVED_POSES = 32;
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export const DEFAULT_POSES = Object.freeze({
-  home: { base: 90, shoulder: 90, elbow: 90, claw: 90 },
-  pick: { base: 45, shoulder: 130, elbow: 115, claw: 40 },
-  drop: { base: 135, shoulder: 120, elbow: 105, claw: 120 },
-  wave: { base: 90, shoulder: 60, elbow: 120, claw: 100 },
+  home: Object.freeze({ base: 90, shoulder: 90, elbow: 90, claw: 90 }),
+  pick: Object.freeze({ base: 45, shoulder: 130, elbow: 115, claw: 40 }),
+  drop: Object.freeze({ base: 135, shoulder: 120, elbow: 105, claw: 120 }),
+  wave: Object.freeze({ base: 90, shoulder: 60, elbow: 120, claw: 100 }),
 });
 
 export const CLAW_OPEN_ANGLE = 40;
@@ -287,14 +290,20 @@ export class VirtualArm {
         return this.getStatus();
       }
       case 'arm.pose': {
+        if (typeof params.name !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(params.name) || RESERVED_KEYS.has(params.name)) {
+          return { ok: false, error: 'ERR_INVALID_PAYLOAD', message: 'Invalid or reserved pose name.' };
+        }
         if (params.action === 'save') {
+          if (!Object.hasOwn(this.poses, params.name) && Object.keys(this.poses).length >= MAX_SAVED_POSES) {
+            return { ok: false, error: 'ERR_INVALID_PAYLOAD', message: `Max saved poses (${MAX_SAVED_POSES}) reached.` };
+          }
           this.poses[params.name] = params.angles ? { ...this.current, ...params.angles } : this.getAngles();
           return { ...this.getStatus(), savedPose: params.name, pose: { ...this.poses[params.name] } };
         }
-        const pose = this.poses[params.name];
-        if (!pose) {
+        if (!Object.hasOwn(this.poses, params.name)) {
           return { ok: false, error: 'ERR_TARGET_NOT_FOUND', message: `Unknown pose "${params.name}".` };
         }
+        const pose = this.poses[params.name];
         this.sequenceQueue = [];
         this.holdRemainingMs = 0;
         this._applyMoveTarget(pose);

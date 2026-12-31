@@ -1511,8 +1511,11 @@ export function validateCommandParams(command, params = {}) {
       break;
     }
     case 'arm.pose': {
-      if (typeof params.name !== 'string' || !params.name.trim() || params.name.length > 32) {
-        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose requires non-empty "name" (<= 32 chars).');
+      if (typeof params.name !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(params.name)) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose "name" must match /^[a-zA-Z0-9_-]{1,32}$/.');
+      }
+      if (['__proto__', 'constructor', 'prototype'].includes(params.name)) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose "name" is reserved.');
       }
       if (params.action !== undefined && params.action !== 'play' && params.action !== 'save') {
         throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose "action" must be "play" or "save".');

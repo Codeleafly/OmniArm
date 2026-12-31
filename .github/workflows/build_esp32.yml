@@ -12,6 +12,9 @@ on:
       - ".github/workflows/build_esp32.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   esp32-build:
     runs-on: ubuntu-latest

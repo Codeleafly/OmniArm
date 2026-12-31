@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import dev.omnipilot.app.ui.ArmUiState
 import dev.omnipilot.app.ui.OmniArmHomeScreen
 import dev.omnipilot.app.ui.OmniPilotTheme
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -24,6 +25,8 @@ class MainActivity : ComponentActivity() {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val cameraPermissionLauncher = registerForActivityResult(
@@ -91,10 +94,35 @@ class MainActivity : ComponentActivity() {
         uiState = uiState.copy(cameraGranted = granted)
     }
 
+    /**
+     * Strict endpoint validation: allows HTTPS anywhere, or HTTP strictly to ESP32 AP / loopback.
+     * Prevents SSRF, cleartext leaks, and URL/CRLF injection.
+     */
+    private fun validateEndpoint(rawBase: String, pathAndQuery: String): String? {
+        if (rawBase.contains('\n') || rawBase.contains('\r') || rawBase.contains(' ')) return null
+        val parsed = rawBase.trimEnd('/').toHttpUrlOrNull() ?: return null
+        val isLocalHttp = parsed.scheme == "http" && (
+            parsed.host == "192.168.4.1" ||
+                parsed.host == "127.0.0.1" ||
+                parsed.host == "localhost"
+            )
+        if (parsed.scheme != "https" && !isLocalHttp) return null
+        return "$parsed$pathAndQuery".replace("//api/", "/api/")
+    }
+
     private fun sendArmGet(path: String, okLabel: String) {
-        val base = uiState.esp32Url.trimEnd('/')
-        if (base.isEmpty()) return
-        val req = Request.Builder().url("$base$path").get().build()
+        val safeUrl = validateEndpoint(uiState.esp32Url, path)
+        if (safeUrl == null) {
+            uiState = uiState.copy(
+                statusText = "Blocked unsafe URL. Use http://192.168.4.1, localhost, or https://",
+            )
+            return
+        }
+        val req = Request.Builder()
+            .url(safeUrl)
+            .header("X-OmniArm-Client", "android-${BuildConfig.VERSION_NAME}")
+            .get()
+            .build()
         httpClient.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: IOException) {
                 runOnUiThread {

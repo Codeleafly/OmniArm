@@ -1,9 +1,11 @@
 // ============================================================
-// Stage 4: OmniArm Wi-Fi AP Controller (http://192.168.4.1)
-// Features:
-//   - Zero-internet standalone AP with mobile touch sliders
+// Stage 4: OmniArm Hardened Wi-Fi AP Controller (http://192.168.4.1)
+// Security Features:
+//   - Unique MAC-suffixed AP SSID (OmniArm-XXXX) + limited max clients
+//   - Strict integer parsing (rejects malformed/out-of-range inputs)
+//   - Constant-time optional X-OmniArm-Token verification (E-STOP always works)
+//   - HTTP security headers (nosniff, no-store, DENY framing)
 //   - Preemptive INTERRUPT (/api/interrupt) + E-STOP (/api/estop)
-//   - JSON REST endpoints for Android app & AI agent bridges
 // ============================================================
 
 #include <WiFi.h>
@@ -76,7 +78,68 @@ function send(){
 </html>
 )HTML";
 
+void addSecurityHeaders() {
+  server.sendHeader("X-Content-Type-Options", "nosniff");
+  server.sendHeader("X-Frame-Options", "DENY");
+  server.sendHeader("Cache-Control", "no-store");
+  server.sendHeader("Referrer-Policy", "no-referrer");
+}
+
+// Constant-time string comparison to prevent timing side-channels on API token.
+bool constantTimeEquals(const String& a, const char* b) {
+  size_t lenA = a.length();
+  size_t lenB = strlen(b);
+  size_t maxLen = (lenA > lenB) ? lenA : lenB;
+  uint8_t diff = (lenA ^ lenB) & 0xFF;
+  for (size_t i = 0; i < maxLen; i++) {
+    uint8_t ca = (i < lenA) ? (uint8_t)a[i] : 0;
+    uint8_t cb = (i < lenB) ? (uint8_t)b[i] : 0;
+    diff |= (ca ^ cb);
+  }
+  return diff == 0;
+}
+
+bool authorizeRequest() {
+  if (strlen(OMNIARM_API_TOKEN) == 0) return true;
+  if (!server.hasHeader("X-OmniArm-Token")) {
+    addSecurityHeaders();
+    server.send(401, "application/json", "{\"ok\":false,\"error\":\"ERR_AUTH_FAILED\"}");
+    return false;
+  }
+  if (!constantTimeEquals(server.header("X-OmniArm-Token"), OMNIARM_API_TOKEN)) {
+    addSecurityHeaders();
+    server.send(403, "application/json", "{\"ok\":false,\"error\":\"ERR_AUTH_FAILED\"}");
+    return false;
+  }
+  return true;
+}
+
+// Strict integer parser: rejects non-digits, empty strings, and out-of-range values.
+bool parseStrictAngle(const String& raw, int& outVal) {
+  if (raw.length() == 0 || raw.length() > 3) return false;
+  for (size_t i = 0; i < raw.length(); i++) {
+    if (!isDigit(raw[i])) return false;
+  }
+  int val = raw.toInt();
+  if (val < 0 || val > 180) return false;
+  outVal = val;
+  return true;
+}
+
+bool readOptionalAngle(const char* name, int& outVal) {
+  outVal = -1;
+  if (!server.hasArg(name)) return true;
+  return parseStrictAngle(server.arg(name), outVal);
+}
+
+void sendBadRequest(const char* msg) {
+  addSecurityHeaders();
+  String json = String("{\"ok\":false,\"error\":\"ERR_INVALID_PAYLOAD\",\"message\":\"") + msg + "\"}";
+  server.send(400, "application/json", json);
+}
+
 void sendStatusJson(bool interrupted = false) {
+  addSecurityHeaders();
   String json = "{";
   json += "\"ok\":true,";
   json += "\"platform\":\"esp32\",";
@@ -99,56 +162,93 @@ void setup() {
   Serial.begin(115200);
   arm.begin();
 
+  // Derive unique AP SSID suffix from hardware eFuse MAC
+  uint64_t mac = ESP.getEfuseMac();
+  char ssid[32];
+  snprintf(ssid, sizeof(ssid), "%s-%04X", OMNIARM_AP_SSID_PREFIX, (uint16_t)(mac & 0xFFFF));
+
   WiFi.mode(WIFI_AP);
-  WiFi.softAP(OMNIARM_AP_SSID, OMNIARM_AP_PASS);
-  Serial.print("OmniArm AP ready at http://");
+  WiFi.softAP(ssid, OMNIARM_AP_PASS, 1, 0, OMNIARM_MAX_CLIENTS);
+  Serial.print("OmniArm AP ready: ");
+  Serial.print(ssid);
+  Serial.print(" @ http://");
   Serial.println(WiFi.softAPIP());
 
+  const char* headerKeys[] = { "X-OmniArm-Token" };
+  server.collectHeaders(headerKeys, 1);
+
   server.on("/", HTTP_GET, []() {
+    addSecurityHeaders();
     server.send_P(200, "text/html", INDEX_HTML);
   });
 
   server.on("/api/status", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
     sendStatusJson(false);
   });
 
   server.on("/api/move", HTTP_GET, []() {
-    int b = server.hasArg("base") ? server.arg("base").toInt() : -1;
-    int s = server.hasArg("shoulder") ? server.arg("shoulder").toInt() : -1;
-    int e = server.hasArg("elbow") ? server.arg("elbow").toInt() : -1;
-    int c = server.hasArg("claw") ? server.arg("claw").toInt() : -1;
+    if (!authorizeRequest()) return;
+    int b, s, e, c;
+    if (!readOptionalAngle("base", b) || !readOptionalAngle("shoulder", s) ||
+        !readOptionalAngle("elbow", e) || !readOptionalAngle("claw", c)) {
+      sendBadRequest("Angles must be integers between 0 and 180.");
+      return;
+    }
+    if (b < 0 && s < 0 && e < 0 && c < 0) {
+      sendBadRequest("Provide at least one joint angle.");
+      return;
+    }
     bool preempt = server.hasArg("interrupt") && server.arg("interrupt") == "1";
     arm.setTarget(b, s, e, c, preempt);
     sendStatusJson(preempt);
   });
 
   server.on("/api/home", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
     arm.goHome(true);
     sendStatusJson(true);
   });
 
   server.on("/api/interrupt", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
     bool didInterrupt = arm.interrupt();
-    if (server.hasArg("base") || server.hasArg("shoulder") || server.hasArg("elbow") || server.hasArg("claw")) {
-      int b = server.hasArg("base") ? server.arg("base").toInt() : -1;
-      int s = server.hasArg("shoulder") ? server.arg("shoulder").toInt() : -1;
-      int e = server.hasArg("elbow") ? server.arg("elbow").toInt() : -1;
-      int c = server.hasArg("claw") ? server.arg("claw").toInt() : -1;
+    int b, s, e, c;
+    if (!readOptionalAngle("base", b) || !readOptionalAngle("shoulder", s) ||
+        !readOptionalAngle("elbow", e) || !readOptionalAngle("claw", c)) {
+      sendBadRequest("Angles must be integers between 0 and 180.");
+      return;
+    }
+    if (b >= 0 || s >= 0 || e >= 0 || c >= 0) {
       arm.setTarget(b, s, e, c, false);
     }
     sendStatusJson(didInterrupt);
   });
 
+  // Safety-first: E-STOP engage is ALWAYS allowed so nothing can block halting the arm.
   server.on("/api/estop", HTTP_GET, []() {
     String action = server.hasArg("action") ? server.arg("action") : "engage";
-    if (action == "clear") arm.clearEstop();
-    else arm.engageEstop();
+    if (action == "clear") {
+      if (!authorizeRequest()) return;
+      arm.clearEstop();
+    } else if (action == "engage") {
+      arm.engageEstop();
+    } else {
+      sendBadRequest("action must be engage or clear.");
+      return;
+    }
     sendStatusJson(true);
   });
 
   server.on("/api/demo", HTTP_GET, []() {
+    if (!authorizeRequest()) return;
     arm.enqueueSequence(DEMO_PICK_DROP, sizeof(DEMO_PICK_DROP) / sizeof(PoseStep), true);
     sendStatusJson(true);
+  });
+
+  server.onNotFound([]() {
+    addSecurityHeaders();
+    server.send(404, "application/json", "{\"ok\":false,\"error\":\"ERR_UNKNOWN_COMMAND\"}");
   });
 
   server.begin();

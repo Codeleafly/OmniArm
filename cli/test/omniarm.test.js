@@ -114,3 +114,18 @@ test('VirtualArm E-STOP halts motion and blocks commands until cleared', () => {
   const resumed = arm.execute('arm.home');
   assert.equal(resumed.ok, true);
 });
+
+test('security hardening blocks prototype pollution, invalid pose names, and unbounded saves', () => {
+  assert.throws(() => validateCommandParams('arm.pose', { name: '__proto__', action: 'play' }));
+  assert.throws(() => validateCommandParams('arm.pose', { name: '../evil', action: 'save' }));
+  assert.throws(() => validateCommandParams('arm.pose', { name: 'constructor', action: 'play' }));
+
+  const arm = new VirtualArm();
+  assert.equal(arm.execute('arm.pose', { name: 'toString', action: 'play' }).ok, false);
+  assert.equal(arm.execute('arm.pose', { name: '__proto__', action: 'save' }).ok, false);
+
+  for (let i = 0; i < 40; i += 1) {
+    arm.execute('arm.pose', { name: `pose_${i}`, action: 'save' });
+  }
+  assert.ok(Object.keys(arm.poses).length <= 32);
+});
