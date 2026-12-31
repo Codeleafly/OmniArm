@@ -20,11 +20,16 @@
 //   LED      -> GPIO 2  (D2)         | 1000uF Cap across +5V & GND | Common GND
 // ============================================================
 
+#include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 4
+#include <psa/crypto.h>
+#else
 #include <mbedtls/md.h>
+#endif
 #include <omniarm_config.h>
 #include <motion_engine.h>
 
@@ -463,6 +468,26 @@ bool verifyDiscoveryTag(uint16_t port, const char* buf) {
   char msg[24];
   snprintf(msg, sizeof(msg), "omniarm:%u", (unsigned)port);
   uint8_t digest[32];
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 4
+  // Mbed TLS 4.x / ESP-IDF 6.x (arduino-esp32 >= 4.0) uses PSA Crypto API.
+  if (psa_crypto_init() != PSA_SUCCESS) return false;
+  const psa_algorithm_t alg = PSA_ALG_HMAC(PSA_ALG_SHA_256);
+  psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attrs, PSA_KEY_TYPE_HMAC);
+  psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_SIGN_MESSAGE);
+  psa_set_key_algorithm(&attrs, alg);
+  psa_key_id_t keyId = 0;
+  psa_status_t st = psa_import_key(&attrs,
+        (const uint8_t*)OMNIARM_API_TOKEN, strlen(OMNIARM_API_TOKEN), &keyId);
+  psa_reset_key_attributes(&attrs);
+  if (st != PSA_SUCCESS) return false;
+  size_t macLen = 0;
+  st = psa_mac_compute(keyId, alg,
+        (const uint8_t*)msg, strlen(msg),
+        digest, sizeof(digest), &macLen);
+  psa_destroy_key(keyId);
+  if (st != PSA_SUCCESS || macLen != sizeof(digest)) return false;
+#else
   const mbedtls_md_info_t* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
   if (md == nullptr) return false;
   if (mbedtls_md_hmac(md,
@@ -471,6 +496,7 @@ bool verifyDiscoveryTag(uint16_t port, const char* buf) {
         digest) != 0) {
     return false;
   }
+#endif
 
   char expected[17];
   for (int i = 0; i < 8; i++) {

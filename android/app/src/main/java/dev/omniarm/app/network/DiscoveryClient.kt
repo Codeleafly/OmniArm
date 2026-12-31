@@ -40,13 +40,13 @@ object DiscoveryClient {
             val buf = ByteArray(256)
             while (true) {
                 val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt()
-                if (remainingMs <= 0) return@withContext null
+                if (remainingMs <= 0) break
                 socket.soTimeout = remainingMs
                 val packet = DatagramPacket(buf, buf.size)
                 try {
                     socket.receive(packet)
                 } catch (_: SocketTimeoutException) {
-                    return@withContext null
+                    break
                 }
                 val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8).trim()
                 val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: continue
@@ -57,6 +57,7 @@ object DiscoveryClient {
                 val host = packet.address?.hostAddress ?: continue
                 return@withContext DiscoveredServer(host = host, wsPort = port, name = name)
             }
+            null
         } catch (_: Exception) {
             null
         } finally {
