@@ -43,7 +43,7 @@ jobs:
       - name: Compile OmniArm sketches and trim 0xFF padding (compact 0x0 merged .bin)
         run: |
           mkdir -p build_out
-          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller; do
+          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller 05_autoconnect_client; do
             echo "=== Compiling ${sketch} (default partition) ==="
             arduino-cli compile \
               --fqbn esp32:esp32:esp32:PartitionScheme=default \
@@ -52,13 +52,6 @@ jobs:
               "firmware/${sketch}"
             node firmware/scripts/trim-merged-bin.mjs "build_out/${sketch}/${sketch}.ino.merged.bin"
           done
-          echo "=== Compiling 05_ble_autoconnect (huge_app partition for BLE+WiFi) ==="
-          arduino-cli compile \
-            --fqbn esp32:esp32:esp32:PartitionScheme=huge_app \
-            --library firmware/libraries/OmniArmCore \
-            --output-dir "build_out/05_ble_autoconnect" \
-            "firmware/05_ble_autoconnect"
-          node firmware/scripts/trim-merged-bin.mjs "build_out/05_ble_autoconnect/05_ble_autoconnect.ino.merged.bin"
           ls -lh build_out/*/*.merged.bin
 
       - name: Upload compact merged ESP32 binaries

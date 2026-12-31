@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir -p esp32_dist
           TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
-          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller; do
+          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller 05_autoconnect_client; do
             arduino-cli compile \
               --fqbn esp32:esp32:esp32:PartitionScheme=default \
               --library firmware/libraries/OmniArmCore \
@@ -51,14 +51,6 @@ jobs:
               "build_out/${sketch}/${sketch}.ino.merged.bin" \
               "esp32_dist/omniarm-${sketch}-${TAG_NAME}.merged.bin"
           done
-          arduino-cli compile \
-            --fqbn esp32:esp32:esp32:PartitionScheme=huge_app \
-            --library firmware/libraries/OmniArmCore \
-            --output-dir "build_out/05_ble_autoconnect" \
-            "firmware/05_ble_autoconnect"
-          node firmware/scripts/trim-merged-bin.mjs \
-            "build_out/05_ble_autoconnect/05_ble_autoconnect.ino.merged.bin" \
-            "esp32_dist/omniarm-05_ble_autoconnect-${TAG_NAME}.merged.bin"
           ls -lh esp32_dist
 
       - uses: actions/upload-artifact@v6
