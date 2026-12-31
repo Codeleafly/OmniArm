@@ -8,13 +8,6 @@
 -keepclasseswithmembers class dev.omniarm.app.protocol.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class dev.omniarm.app.files.**$$serializer { *; }
--keepclassmembers class dev.omniarm.app.files.** {
-    *** Companion;
-}
--keepclasseswithmembers class dev.omniarm.app.files.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
 
 # OkHttp
 -dontwarn okhttp3.**
