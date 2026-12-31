@@ -11,6 +11,7 @@ permissions:
 jobs:
   cli-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -32,7 +33,7 @@ jobs:
         run: find cli -name "*.js" -print0 | xargs -0 -n1 node --check
 
       - name: Run CLI and OmniArm simulator unit tests
-        run: find cli/test -name "*.test.js" -print0 | xargs -0 node --test
+        run: node --test cli/test/omniarm.test.js cli/test/protocol.test.js cli/test/auth.test.js cli/test/ws-frames.test.js
 
       - name: Smoke check CLI entrypoint
         run: node cli/bin/omnipilot.js --help && node cli/bin/omnipilot.js --version
