@@ -3,7 +3,6 @@ package dev.omnipilot.app.network
 import android.content.Context
 import android.os.Build
 import dev.omnipilot.app.BuildConfig
-import dev.omnipilot.app.ime.OmniPilotImeService
 import dev.omnipilot.app.protocol.AuthResponseMsg
 import dev.omnipilot.app.protocol.BinaryFrameCodec
 import dev.omnipilot.app.protocol.BinaryFrameMetadata
@@ -312,14 +311,13 @@ class PilotWsClient(
                 val deviceId = getOrCreateDeviceId()
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                 val hmac = HmacAuth.signChallenge(secret, nonce, deviceId, serverTs)
-                val imeActive = OmniPilotImeService.isImeActive.value || OmniPilotImeService.isImeSelected(context)
                 val reply = AuthResponseMsg(
                     deviceId = deviceId,
                     deviceName = deviceName,
                     sdkInt = Build.VERSION.SDK_INT,
                     osVersion = Build.VERSION.RELEASE ?: "",
                     appVersion = BuildConfig.VERSION_NAME,
-                    capabilities = Capabilities.android(imeActive = imeActive),
+                    capabilities = Capabilities.BASE_ANDROID,
                     hmac = hmac,
                 )
                 authSentAtNanos = System.nanoTime()

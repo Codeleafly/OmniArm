@@ -15,8 +15,9 @@ android {
         applicationId = "dev.omnipilot.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 5
-        versionName = "1.0.2"
+        // CI passes ANDROID_VERSION_CODE=${{ github.run_number }} so every update installs cleanly over older builds.
+        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = "0.0.1-alpha"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -69,10 +70,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                hasCustomDebugKeystore -> signingConfigs.getByName("ciDebug")
+                else -> signingConfigs.getByName("debug")
             }
         }
         debug {
@@ -80,20 +81,6 @@ android {
             if (hasCustomDebugKeystore) {
                 signingConfig = signingConfigs.getByName("ciDebug")
             }
-        }
-    }
-
-    flavorDimensions += "distribution"
-    productFlavors {
-        create("github") {
-            dimension = "distribution"
-            buildConfigField("String", "FLAVOR_NAME", "\"github\"")
-            buildConfigField("Boolean", "IS_GITHUB_FLAVOR", "true")
-        }
-        create("play") {
-            dimension = "distribution"
-            buildConfigField("String", "FLAVOR_NAME", "\"play\"")
-            buildConfigField("Boolean", "IS_GITHUB_FLAVOR", "false")
         }
     }
 
@@ -131,7 +118,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
-    implementation("androidx.documentfile:documentfile:1.0.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

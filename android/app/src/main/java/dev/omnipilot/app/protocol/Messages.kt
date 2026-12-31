@@ -36,42 +36,20 @@ object ErrorCodes {
 
 object Capabilities {
     val BASE_ANDROID = listOf(
-        "screenshot",
-        "ui_tree",
-        "tap",
-        "click",
-        "move",
-        "scroll",
-        "swipe",
-        "pinch",
-        "multi_tap",
-        "two_finger_swipe",
-        "rotate",
-        "joystick",
-        "gesture",
-        "combo",
-        "type",
-        "key",
-        "hotkey",
-        "launch",
-        "open_url",
-        "clipboard",
-        "files",
-        "audio",
-        "observe",
-        "wait_for",
-        "workflow",
-        "action_status",
-        "screen_keep_awake",
-        "draw",
-        "region_hash",
-        "fill_form",
-        "highlight",
+        "arm.status",
+        "arm.move",
+        "arm.home",
+        "arm.grip",
+        "arm.pose",
+        "arm.sequence",
+        "arm.interrupt",
+        "arm.estop",
+        "arm.stop",
+        "camera.snapshot",
+        "camera.stream_frame",
     )
 
-    fun android(imeActive: Boolean = false): List<String> {
-        return if (imeActive) BASE_ANDROID + "ime" else BASE_ANDROID
-    }
+    fun android(imeActive: Boolean = false): List<String> = BASE_ANDROID
 }
 
 @Serializable

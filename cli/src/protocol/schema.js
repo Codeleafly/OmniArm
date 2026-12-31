@@ -18,7 +18,7 @@ export const ERROR_CODES = Object.freeze({
   ERR_INTERNAL: 'ERR_INTERNAL',
 });
 
-export const SUPPORTED_PLATFORMS = new Set(['android', 'windows', 'linux', 'macos', 'browser']);
+export const SUPPORTED_PLATFORMS = new Set(['android', 'windows', 'linux', 'macos', 'browser', 'esp32', 'sim']);
 
 export const WS_MESSAGE_TYPES = Object.freeze({
   AUTH_CHALLENGE: 'auth_challenge',
@@ -71,6 +71,21 @@ export const DEVICE_COMMANDS = new Set([
   'wait_for',
   'action_status',
   'screen_keep_awake',
+  // OmniArm 4-DOF robotic arm & external camera commands
+  'arm.status',
+  'arm.move',
+  'arm.home',
+  'arm.grip',
+  'arm.pose',
+  'arm.sequence',
+  'arm.draw',
+  'arm.calibrate',
+  'arm.stop',
+  'arm.interrupt',
+  'arm.estop',
+  'arm.led',
+  'camera.snapshot',
+  'camera.stream_frame',
 ]);
 
 export const MODIFIER_KEYS = new Set([
@@ -1457,6 +1472,135 @@ export function validateCommandParams(command, params = {}) {
       if (params.durationMs !== undefined) assertInt(params.durationMs, 'durationMs', 50, 5000);
       if (params.color !== undefined && typeof params.color !== 'string') {
         throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'highlight "color" must be a string.');
+      }
+      break;
+    }
+    case 'arm.status':
+    case 'arm.home':
+    case 'arm.stop':
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    case 'arm.move': {
+      const joints = ['base', 'shoulder', 'elbow', 'claw'];
+      let hasJoint = false;
+      for (const j of joints) {
+        if (params[j] !== undefined) {
+          assertInt(params[j], j, 0, 180);
+          hasJoint = true;
+        }
+      }
+      if (!hasJoint) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.move requires at least one joint angle (base|shoulder|elbow|claw).');
+      }
+      if (params.speed !== undefined) assertInt(params.speed, 'speed', 1, 100);
+      if (params.stepDelayMs !== undefined) assertInt(params.stepDelayMs, 'stepDelayMs', 5, 100);
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    }
+    case 'arm.grip': {
+      if (params.state !== undefined) {
+        if (params.state !== 'open' && params.state !== 'close') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.grip "state" must be "open" or "close".');
+        }
+      } else if (params.angle !== undefined) {
+        assertInt(params.angle, 'angle', 0, 180);
+      } else {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.grip requires "state" (open|close) or "angle" (0..180).');
+      }
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    }
+    case 'arm.pose': {
+      if (typeof params.name !== 'string' || !params.name.trim() || params.name.length > 32) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose requires non-empty "name" (<= 32 chars).');
+      }
+      if (params.action !== undefined && params.action !== 'play' && params.action !== 'save') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose "action" must be "play" or "save".');
+      }
+      if (params.angles !== undefined) {
+        if (!isPlainObject(params.angles)) {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.pose "angles" must be an object.');
+        }
+        for (const j of ['base', 'shoulder', 'elbow', 'claw']) {
+          if (params.angles[j] !== undefined) assertInt(params.angles[j], `angles.${j}`, 0, 180);
+        }
+      }
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    }
+    case 'arm.sequence': {
+      if (!Array.isArray(params.steps) || params.steps.length === 0 || params.steps.length > 64) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.sequence requires "steps" array of 1..64 poses.');
+      }
+      for (const [idx, step] of params.steps.entries()) {
+        if (!isPlainObject(step)) {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, `arm.sequence steps[${idx}] must be an object.`);
+        }
+        for (const j of ['base', 'shoulder', 'elbow', 'claw']) {
+          if (step[j] !== undefined) assertInt(step[j], `steps[${idx}].${j}`, 0, 180);
+        }
+        if (step.holdMs !== undefined) assertInt(step.holdMs, `steps[${idx}].holdMs`, 0, 10_000);
+        if (step.speed !== undefined) assertInt(step.speed, `steps[${idx}].speed`, 1, 100);
+      }
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    }
+    case 'arm.interrupt': {
+      if (params.reason !== undefined && typeof params.reason !== 'string') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.interrupt "reason" must be a string.');
+      }
+      if (params.nextCommand !== undefined) {
+        if (!isPlainObject(params.nextCommand) || typeof params.nextCommand.command !== 'string') {
+          throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.interrupt "nextCommand" must be { command, params? }.');
+        }
+        const allowedNext = new Set(['arm.move', 'arm.home', 'arm.grip', 'arm.pose', 'arm.sequence', 'arm.stop', 'arm.led']);
+        if (!allowedNext.has(params.nextCommand.command)) {
+          throw new ProtocolError(
+            ERROR_CODES.ERR_INVALID_PAYLOAD,
+            `arm.interrupt nextCommand "${params.nextCommand.command}" is not allowed.`,
+          );
+        }
+        validateCommandParams(params.nextCommand.command, params.nextCommand.params ?? {});
+      }
+      break;
+    }
+    case 'arm.estop': {
+      if (params.action !== undefined && params.action !== 'engage' && params.action !== 'clear') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.estop "action" must be "engage" or "clear".');
+      }
+      break;
+    }
+    case 'arm.calibrate': {
+      if (params.joint !== undefined && !['base', 'shoulder', 'elbow', 'claw'].includes(params.joint)) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.calibrate "joint" must be base|shoulder|elbow|claw.');
+      }
+      if (params.offset !== undefined) assertInt(params.offset, 'offset', -45, 45);
+      if (params.min !== undefined) assertInt(params.min, 'min', 0, 180);
+      if (params.max !== undefined) assertInt(params.max, 'max', 0, 180);
+      if (params.min !== undefined && params.max !== undefined && params.min > params.max) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.calibrate "min" must be <= "max".');
+      }
+      break;
+    }
+    case 'arm.draw': {
+      if (!Array.isArray(params.paths) || params.paths.length === 0 || params.paths.length > 64) {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.draw requires "paths" array of 1..64 points/strokes.');
+      }
+      assertOptionalBoolean(params.interrupt, 'interrupt');
+      break;
+    }
+    case 'arm.led': {
+      if (typeof params.on !== 'boolean') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'arm.led requires boolean "on".');
+      }
+      break;
+    }
+    case 'camera.snapshot':
+    case 'camera.stream_frame': {
+      if (params.maxWidth !== undefined) assertInt(params.maxWidth, 'maxWidth', 160, 4096);
+      if (params.quality !== undefined) assertInt(params.quality, 'quality', 10, 100);
+      if (params.camera !== undefined && params.camera !== 'back' && params.camera !== 'front') {
+        throw new ProtocolError(ERROR_CODES.ERR_INVALID_PAYLOAD, 'camera must be "back" or "front".');
       }
       break;
     }
