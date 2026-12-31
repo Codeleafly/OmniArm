@@ -1,0 +1,55 @@
+name: Build ESP32 Firmware
+
+on:
+  push:
+    branches: ["main", "feat/**", "fix/**"]
+    paths:
+      - "firmware/**"
+      - ".github/workflows/build_esp32.yml"
+  pull_request:
+    paths:
+      - "firmware/**"
+      - ".github/workflows/build_esp32.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  esp32-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
+          arduino-cli version
+
+      - name: Install ESP32 core and ESP32Servo
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install "ESP32Servo"
+
+      - name: Compile OmniArm sketches to merged .bin (offset 0x0)
+        run: |
+          mkdir -p build_out
+          for sketch in 01_center90 02_smooth_motion 03_demo_sequences 04_omniarm_controller; do
+            echo "=== Compiling ${sketch} ==="
+            arduino-cli compile \
+              --fqbn esp32:esp32:esp32:PartitionScheme=huge_app \
+              --library firmware/libraries/OmniArmCore \
+              --output-dir "build_out/${sketch}" \
+              "firmware/${sketch}"
+          done
+          ls -lh build_out/*/*.merged.bin
+
+      - name: Upload merged ESP32 binaries
+        uses: actions/upload-artifact@v6
+        with:
+          name: omniarm-esp32-merged-bins
+          path: build_out/*/*.merged.bin

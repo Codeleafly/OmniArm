@@ -1,213 +1,135 @@
 package dev.omnipilot.app
 
 import android.Manifest
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import dev.omnipilot.app.accessibility.PilotAccessibilityService
-import dev.omnipilot.app.capture.ScreenCaptureManager
-import dev.omnipilot.app.files.StorageStatus
-import dev.omnipilot.app.ime.OmniPilotImeService
-import dev.omnipilot.app.security.SafetyGate
-import dev.omnipilot.app.service.PilotForegroundService
-import dev.omnipilot.app.ui.HomeScreen
+import dev.omnipilot.app.camera.TorchController
+import dev.omnipilot.app.ui.ArmUiState
+import dev.omnipilot.app.ui.OmniArmHomeScreen
 import dev.omnipilot.app.ui.OmniPilotTheme
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
+    private var uiState by mutableStateOf(ArmUiState())
+    private lateinit var torchController: TorchController
 
-    private var urlInput by mutableStateOf("")
-    private var allowInsecureWs by mutableStateOf(false)
-    private var storageStatusState by mutableStateOf(StorageStatus(false, "Checking..."))
-    private var notificationGrantedState by mutableStateOf(true)
-    private var imeEnabledState by mutableStateOf(false)
-    private var imeSelectedState by mutableStateOf(false)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        refreshPermissions()
-    }
+    private val jsonParser = Json { ignoreUnknownKeys = true }
 
-    private val projectionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == RESULT_OK && data != null) {
-            PilotForegroundService.sendProjectionGrant(this, result.resultCode, data)
-        }
-    }
-
-    private val storageLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        PilotForegroundService.storageBridge.onTreeUriGranted(this, result.data)
-        refreshPermissions()
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        uiState = uiState.copy(cameraGranted = granted)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-
-        val prefs = getSharedPreferences("omnipilot_ui", Context.MODE_PRIVATE)
-        urlInput = prefs.getString("last_url", "").orEmpty()
-        allowInsecureWs = prefs.getBoolean("allow_insecure_ws", false)
-        SafetyGate.setConfirmSensitiveActions(prefs.getBoolean("confirm_sensitive", true))
-        SafetyGate.setIncludeNonInteractiveNodes(prefs.getBoolean("include_all_nodes", false))
-        refreshPermissions()
+        torchController = TorchController(this)
+        refreshCameraPermission()
 
         setContent {
             OmniPilotTheme {
-                val connStatus by PilotForegroundService.connectionStatus.collectAsState()
-                val isPaused by SafetyGate.isPaused.collectAsState()
-                val keepAwakeMode by PilotForegroundService.keepAwakeMode.collectAsState()
-                val accConnected by PilotAccessibilityService.isConnected.collectAsState()
-                val imeServiceActive by OmniPilotImeService.isImeActive.collectAsState()
-                val projGranted by ScreenCaptureManager.hasProjection.collectAsState()
-                val confirmSensitive by SafetyGate.confirmSensitiveActions.collectAsState()
-                val includeAllNodes by SafetyGate.includeNonInteractiveNodes.collectAsState()
-                val recentLogs by SafetyGate.recentLogs.collectAsState()
-                val pendingConfirm by SafetyGate.pendingConfirmation.collectAsState()
-
-                if (pendingConfirm != null) {
-                    val confirm = pendingConfirm!!
-                    AlertDialog(
-                        onDismissRequest = { SafetyGate.resolveConfirmation(confirm.id, false) },
-                        shape = RoundedCornerShape(24.dp),
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_shield),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        title = { Text("Confirm: ${confirm.actionTitle}") },
-                        text = { Text(confirm.description) },
-                        confirmButton = {
-                            Button(
-                                onClick = { SafetyGate.resolveConfirmation(confirm.id, true) },
-                                shape = CircleShape,
-                            ) {
-                                Text("Allow")
-                            }
-                        },
-                        dismissButton = {
-                            FilledTonalButton(
-                                onClick = { SafetyGate.resolveConfirmation(confirm.id, false) },
-                                shape = CircleShape,
-                            ) {
-                                Text("Deny")
-                            }
-                        },
-                    )
-                }
-
-                HomeScreen(
-                    urlInput = urlInput,
-                    onUrlChange = {
-                        urlInput = it
-                        prefs.edit().putString("last_url", it).apply()
-                    },
-                    onPasteUrl = {
-                        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val pasted = cb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-                            ?.coerceToText(this)?.toString()?.trim()
-                        if (!pasted.isNullOrEmpty()) {
-                            urlInput = pasted
-                            prefs.edit().putString("last_url", pasted).apply()
+                OmniArmHomeScreen(
+                    state = uiState,
+                    onUrlChange = { url -> uiState = uiState.copy(esp32Url = url.trim()) },
+                    onTokenChange = { tok -> uiState = uiState.copy(apiToken = tok) },
+                    onJointChange = { joint, value ->
+                        val v = value.toInt()
+                        uiState = when (joint) {
+                            "base" -> uiState.copy(base = value)
+                            "shoulder" -> uiState.copy(shoulder = value)
+                            "elbow" -> uiState.copy(elbow = value)
+                            "claw" -> uiState.copy(claw = value)
+                            else -> uiState
                         }
+                        sendArmGet("/api/move?$joint=$v&interrupt=1", "Moved $joint -> $v°")
                     },
-                    onClearUrl = {
-                        urlInput = ""
-                        prefs.edit().putString("last_url", "").apply()
+                    onRequestCamera = {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     },
-                    allowInsecureWs = allowInsecureWs,
-                    onAllowInsecureWsChange = {
-                        allowInsecureWs = it
-                        prefs.edit().putBoolean("allow_insecure_ws", it).apply()
+                    onToggleTorch = {
+                        val next = !uiState.torchOn
+                        torchController.setTorch(next)
+                            .onSuccess {
+                                uiState = uiState.copy(
+                                    torchOn = next,
+                                    statusText = if (next) "Flashlight ON (workspace lit)" else "Flashlight OFF",
+                                )
+                            }
+                            .onFailure { err ->
+                                uiState = uiState.copy(
+                                    statusText = "Flashlight error: ${err.message ?: "unavailable"}",
+                                )
+                            }
                     },
-                    connectionStatus = connStatus,
-                    isPaused = isPaused,
-                    keepAwakeMode = keepAwakeMode,
-                    onConnect = {
-                        ensureBasePermissions()
-                        PilotForegroundService.startConnect(this, urlInput, allowInsecureWs)
+                    onToggleLed = {
+                        val next = !uiState.ledOn
+                        uiState = uiState.copy(ledOn = next)
+                        sendArmGet("/api/led?on=${if (next) "1" else "0"}", "ESP32 LED D2 ${if (next) "ON" else "OFF"}")
                     },
-                    onDisconnect = { PilotForegroundService.sendDisconnect(this) },
-                    onTogglePause = { PilotForegroundService.sendTogglePause(this) },
-                    onDismissError = { PilotForegroundService.clearConnectionError() },
-                    accessibilityGranted = accConnected,
-                    onGrantAccessibility = {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
-                    onOpenAppInfo = {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:$packageName"),
-                            ),
+                    onCenterSeq = {
+                        sendArmGet(
+                            "/api/center-seq",
+                            "1-by-1 90°: BASE(D18) → SHOULDER(D19) → ELBOW(D23) → CLAW(D25)",
                         )
                     },
-                    projectionGranted = projGranted,
-                    onGrantProjection = {
-                        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                    onSweepTest = {
+                        sendArmGet("/api/sweep-test", "Running 1-by-1 wiring verification test")
                     },
-                    storageStatus = storageStatusState,
-                    onManageStorage = {
-                        val intent = PilotForegroundService.storageBridge.createPermissionIntent(this)
-                        storageLauncher.launch(intent)
+                    onWaveDemo = {
+                        sendArmGet("/api/wave", "Running Wave demo")
                     },
-                    notificationGranted = notificationGrantedState,
-                    onGrantNotification = { ensureBasePermissions() },
-                    imeEnabled = imeEnabledState,
-                    imeActive = imeSelectedState || imeServiceActive,
-                    onManageIme = {
-                        if (!imeEnabledState) {
-                            OmniPilotImeService.openImeSettings(this)
-                        } else {
-                            OmniPilotImeService.showImePicker(this)
-                        }
+                    onGrip = { gripState ->
+                        val target = if (gripState == "open") 40f else 120f
+                        uiState = uiState.copy(claw = target)
+                        sendArmGet("/api/grip?state=$gripState", "Claw -> $gripState")
                     },
-                    onOpenImeSettings = {
-                        OmniPilotImeService.openImeSettings(this)
+                    onSpeedChange = { level ->
+                        uiState = uiState.copy(speedLevel = level)
+                        sendArmGet("/api/speed?level=$level", "Speed -> $level")
                     },
-                    confirmSensitive = confirmSensitive,
-                    onConfirmSensitiveChange = {
-                        SafetyGate.setConfirmSensitiveActions(it)
-                        prefs.edit().putBoolean("confirm_sensitive", it).apply()
+                    onRefreshStatus = {
+                        sendArmGet("/api/status", "Status updated")
                     },
-                    includeAllNodes = includeAllNodes,
-                    onIncludeAllNodesChange = {
-                        SafetyGate.setIncludeNonInteractiveNodes(it)
-                        prefs.edit().putBoolean("include_all_nodes", it).apply()
+                    onInterrupt = {
+                        sendArmGet("/api/interrupt", "Interrupted active motion")
                     },
-                    recentLogs = recentLogs,
-                    onClearLogs = { SafetyGate.clearLogs() },
+                    onEstopEngage = {
+                        uiState = uiState.copy(estop = true)
+                        sendArmGet("/api/estop?action=engage", "E-STOP engaged!")
+                    },
+                    onEstopClear = {
+                        uiState = uiState.copy(estop = false)
+                        sendArmGet("/api/estop?action=clear", "E-STOP cleared — ready")
+                    },
+                    onHome = {
+                        uiState = uiState.copy(base = 90f, shoulder = 90f, elbow = 90f, claw = 90f)
+                        sendArmGet("/api/home", "Moving to HOME 90°")
+                    },
+                    onDemoPickDrop = {
+                        sendArmGet("/api/demo", "Running Pick & Drop sequence")
+                    },
                 )
             }
         }
@@ -215,39 +137,86 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshPermissions()
+        refreshCameraPermission()
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            refreshPermissions()
+    override fun onDestroy() {
+        if (uiState.torchOn) {
+            torchController.setTorch(false)
         }
+        super.onDestroy()
     }
 
-    private fun refreshPermissions() {
-        storageStatusState = PilotForegroundService.storageBridge.getStatus(this)
-        notificationGrantedState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-        imeEnabledState = OmniPilotImeService.isImeEnabled(this)
-        imeSelectedState = OmniPilotImeService.isImeSelected(this)
+    private fun refreshCameraPermission() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        uiState = uiState.copy(cameraGranted = granted)
     }
 
-    private fun ensureBasePermissions() {
-        val missing = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            missing.add(Manifest.permission.RECORD_AUDIO)
+    private fun validateEndpoint(rawBase: String, pathAndQuery: String): String? {
+        if (rawBase.contains('\n') || rawBase.contains('\r') || rawBase.contains(' ')) return null
+        val parsed = rawBase.trimEnd('/').toHttpUrlOrNull() ?: return null
+        val isLocalHttp = parsed.scheme == "http" && (
+            parsed.host == "192.168.4.1" ||
+                parsed.host == "127.0.0.1" ||
+                parsed.host == "localhost"
+            )
+        if (parsed.scheme != "https" && !isLocalHttp) return null
+        return "$parsed$pathAndQuery".replace("//api/", "/api/")
+    }
+
+    private fun sendArmGet(path: String, okLabel: String) {
+        val safeUrl = validateEndpoint(uiState.esp32Url, path)
+        if (safeUrl == null) {
+            uiState = uiState.copy(
+                statusText = "Blocked unsafe URL. Use http://192.168.4.1, localhost, or https://",
+            )
+            return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            missing.add(Manifest.permission.POST_NOTIFICATIONS)
+        val builder = Request.Builder()
+            .url(safeUrl)
+            .header("X-OmniArm-Client", "android-${BuildConfig.VERSION_NAME}")
+            .get()
+        if (uiState.apiToken.isNotBlank()) {
+            builder.header("X-OmniArm-Token", uiState.apiToken.trim())
         }
-        if (missing.isNotEmpty()) {
-            requestPermissionLauncher.launch(missing.toTypedArray())
-        }
+
+        httpClient.newCall(builder.build()).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {
+                runOnUiThread {
+                    uiState = uiState.copy(statusText = "ESP32 unreachable (${e.message ?: "offline"})")
+                }
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val bodyText = response.body?.string().orEmpty()
+                val ok = response.isSuccessful
+                val code = response.code
+                response.close()
+                runOnUiThread {
+                    if (ok) {
+                        val updatedTelemetry = runCatching {
+                            val obj = jsonParser.parseToJsonElement(bodyText).jsonObject
+                            val angles = obj["angles"]?.jsonObject
+                            val b = angles?.get("base")?.jsonPrimitive?.intOrNull ?: 90
+                            val s = angles?.get("shoulder")?.jsonPrimitive?.intOrNull ?: 90
+                            val e = angles?.get("elbow")?.jsonPrimitive?.intOrNull ?: 90
+                            val c = angles?.get("claw")?.jsonPrimitive?.intOrNull ?: 90
+                            val q = obj["queuePending"]?.jsonPrimitive?.intOrNull ?: 0
+                            val ic = obj["interruptCount"]?.jsonPrimitive?.intOrNull ?: 0
+                            "Angles: B$b° S$s° E$e° C$c° | Queue: $q | Int: $ic"
+                        }.getOrNull()
+                        uiState = uiState.copy(
+                            statusText = okLabel,
+                            telemetryLine = updatedTelemetry ?: uiState.telemetryLine,
+                        )
+                    } else {
+                        uiState = uiState.copy(statusText = "HTTP $code")
+                    }
+                }
+            }
+        })
     }
 }
