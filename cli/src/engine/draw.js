@@ -1,5 +1,5 @@
 /**
- * High-speed deterministic batched drawing & painting geometry compiler for OmniPilot.
+ * High-speed deterministic batched drawing & painting geometry compiler for OmniArm.
  * Zero external dependencies. Turns vector/raster shapes (including fill_rect scanlines,
  * stars, scatter_dots, spirals, bezier curves, and lite SVG paths) into compact native
  * stroke batches so AI agents paint complex scenes in seconds instead of hours.

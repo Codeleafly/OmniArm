@@ -1,18 +1,18 @@
 # Keep kotlinx.serialization serializers & models
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.SerializationKt
--keep,includedescriptorclasses class dev.omnipilot.app.protocol.**$$serializer { *; }
--keepclassmembers class dev.omnipilot.app.protocol.** {
+-keep,includedescriptorclasses class dev.omniarm.app.protocol.**$$serializer { *; }
+-keepclassmembers class dev.omniarm.app.protocol.** {
     *** Companion;
 }
--keepclasseswithmembers class dev.omnipilot.app.protocol.** {
+-keepclasseswithmembers class dev.omniarm.app.protocol.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class dev.omnipilot.app.files.**$$serializer { *; }
--keepclassmembers class dev.omnipilot.app.files.** {
+-keep,includedescriptorclasses class dev.omniarm.app.files.**$$serializer { *; }
+-keepclassmembers class dev.omniarm.app.files.** {
     *** Companion;
 }
--keepclasseswithmembers class dev.omnipilot.app.files.** {
+-keepclasseswithmembers class dev.omniarm.app.files.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 

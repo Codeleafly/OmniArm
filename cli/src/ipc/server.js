@@ -34,7 +34,7 @@ export class IpcServer {
     stateDir = getStateDir(),
     publicUrl = null,
     baseUrl = null,
-    outDir = './screenshots_omniC',
+    outDir = './screenshots_omniArm',
     onStopRequested = null,
     onActivity = null,
   }) {
@@ -72,7 +72,7 @@ export class IpcServer {
         aliveSocket.destroy();
         throw new ProtocolError(
           ERROR_CODES.ERR_INTERNAL,
-          `OmniPilot daemon is already running (PID ${existing.pid}). Run "omnipilot stop" first.`,
+          `OmniArm daemon is already running (PID ${existing.pid}). Run "omniarm stop" first.`,
         );
       }
     }

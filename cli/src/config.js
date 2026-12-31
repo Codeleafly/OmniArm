@@ -12,17 +12,17 @@ export const HEARTBEAT_TIMEOUT_MS = 45_000;
 export const MAX_WS_PAYLOAD_BYTES = 64 * 1024 * 1024;
 export const BINARY_CHUNK_SIZE = 512 * 1024;
 
-export const DEFAULT_SCREENSHOT_DIR = './screenshots_omniC';
-export const DEFAULT_AUDIO_DIR = './audio_omniC';
-export const DEFAULT_FILES_DIR = './files_omniC';
+export const DEFAULT_SCREENSHOT_DIR = './screenshots_omniArm';
+export const DEFAULT_AUDIO_DIR = './audio_omniArm';
+export const DEFAULT_FILES_DIR = './files_omniArm';
 
 /**
  * Returns the directory where daemon metadata and IPC socket are stored.
  */
 export function getStateDir(customDir) {
   if (customDir) return path.resolve(customDir);
-  if (process.env.OMNIPILOT_HOME) return path.resolve(process.env.OMNIPILOT_HOME);
-  return path.join(os.homedir(), '.omnipilot');
+  if (process.env.OMNIARM_HOME) return path.resolve(process.env.OMNIARM_HOME);
+  return path.join(os.homedir(), '.omniarm');
 }
 
 /**

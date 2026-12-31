@@ -1,5 +1,5 @@
 /**
- * OmniScript: flat, line-oriented micro-DSL for ultra-fast OmniPilot automation.
+ * OmniScript: flat, line-oriented micro-DSL for ultra-fast OmniArm automation.
  *
  * Design guarantees:
  *  - Zero AST, zero recursion, zero eval()/Function(), zero external dependencies.

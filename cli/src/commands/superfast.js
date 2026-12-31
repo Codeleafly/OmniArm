@@ -39,7 +39,7 @@ import {
   printResult,
 } from './helpers.js';
 
-export const OBSERVE_HELP = `Usage: omnipilot observe [options]
+export const OBSERVE_HELP = `Usage: omniarm observe [options]
 
 Fast perception command (compact UI tree + stable refs + optional diff/thumb).
 Designed for rapid AI agent loops with Skydive-style delta watching.
@@ -56,16 +56,16 @@ Options:
   --watch                          Stream NDJSON deltas whenever screen hash changes
   --interval-ms <100..5000>        Watch poll interval in ms (default: 250)
   --max-events <1..1000>           Stop watch stream after N change events (default: 20)
-  --out-dir <path>                 Save optional screenshot image here (default: ./screenshots_omniC)
+  --out-dir <path>                 Save optional screenshot image here (default: ./screenshots_omniArm)
   --timeout <ms>                   Command timeout in ms (default: 15000)
   --json                           Force JSON stdout
   -h, --help                       Show this help message
 `;
 
-export const WORKFLOW_HELP = `Usage: omnipilot workflow (--steps-file <path> | --steps '<json>' | --run <name> | --list-macros | --delete-macro <name>) [options]
+export const WORKFLOW_HELP = `Usage: omniarm workflow (--steps-file <path> | --steps '<json>' | --run <name> | --list-macros | --delete-macro <name>) [options]
 
 Execute a multi-step sequence in one call (agent-side primary, CLI sequential fallback for older agents).
-Supports parameterized macro save/replay stored in ~/.omnipilot/macros/<name>.json.
+Supports parameterized macro save/replay stored in ~/.omniarm/macros/<name>.json.
 
 Options:
   --steps-file <path>              Path to JSON file containing step array or { steps: [...] }
@@ -88,7 +88,7 @@ Options:
   -h, --help                       Show this help message
 `;
 
-export const WAIT_FOR_HELP = `Usage: omnipilot wait-for [conditions] [options]
+export const WAIT_FOR_HELP = `Usage: omniarm wait-for [conditions] [options]
 
 Wait until UI state matches without polling screenshots (zero PNG overhead).
 
@@ -111,13 +111,13 @@ Options:
   -h, --help                       Show this help message
 `;
 
-export const ACTION_STATUS_HELP = `Usage: omnipilot action-status [--action-id <id> | <id>] [--target <dev>] [--json]
+export const ACTION_STATUS_HELP = `Usage: omniarm action-status [--action-id <id> | <id>] [--target <dev>] [--json]
 
 Query daemon (and optionally device) idempotency cache for an action ID.
 Use after a timeout before deciding whether to retry. Never blind-retry unknown actions.
 `;
 
-export const KEEP_AWAKE_HELP = `Usage: omnipilot screen-keep-awake <on|off|status> [--timeout-min <1..120>] [--target <dev>] [--json]
+export const KEEP_AWAKE_HELP = `Usage: omniarm screen-keep-awake <on|off|status> [--timeout-min <1..120>] [--target <dev>] [--json]
 
 Control the reversible session keep-awake lease (never modifies system SCREEN_OFF_TIMEOUT
 and never bypasses a secure lockscreen).

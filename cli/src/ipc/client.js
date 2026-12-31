@@ -46,7 +46,7 @@ export function connectIpcSocket(state) {
 }
 
 /**
- * Sends a single IPC request to the running `omnipilot serve` daemon.
+ * Sends a single IPC request to the running `omniarm serve` daemon.
  */
 export async function sendIpcCommand({
   action,
@@ -76,7 +76,7 @@ export async function sendIpcCommand({
       ok: false,
       error: {
         code: ERROR_CODES.ERR_DAEMON_NOT_RUNNING,
-        message: 'OmniPilot daemon is not running. Start it first with: omnipilot serve',
+        message: 'OmniArm daemon is not running. Start it first with: omniarm serve',
       },
     };
   }
@@ -95,7 +95,7 @@ export async function sendIpcCommand({
       ok: false,
       error: {
         code: ERROR_CODES.ERR_DAEMON_NOT_RUNNING,
-        message: `Cannot connect to OmniPilot daemon (${err.code || err.message}). Start it with: omnipilot serve`,
+        message: `Cannot connect to OmniArm daemon (${err.code || err.message}). Start it with: omniarm serve`,
       },
     };
   }

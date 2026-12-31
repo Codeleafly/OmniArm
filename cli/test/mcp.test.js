@@ -22,10 +22,10 @@ import { ERROR_CODES } from '../src/protocol/schema.js';
 
 const execFileAsync = promisify(execFile);
 const CLI_DIR = path.resolve(import.meta.dirname, '..');
-const MCP_BIN = path.join(CLI_DIR, 'bin', 'omnipilot-mcp.js');
-const CLI_BIN = path.join(CLI_DIR, 'bin', 'omnipilot.js');
+const MCP_BIN = path.join(CLI_DIR, 'bin', 'omniarm-mcp.js');
+const CLI_BIN = path.join(CLI_DIR, 'bin', 'omniarm.js');
 
-async function makeTempDir(prefix = 'omnic-mcp-test-') {
+async function makeTempDir(prefix = 'omnia-mcp-test-') {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
@@ -52,22 +52,22 @@ function sendStdioRequests(requests, env = {}) {
   });
 }
 
-test('package.json registers omnipilot-mcp with zero runtime dependencies and executable LF script', async () => {
+test('package.json registers omniarm-mcp with zero runtime dependencies and executable LF script', async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(CLI_DIR, 'package.json'), 'utf8'));
-  assert.equal(pkg.bin['omnipilot-mcp'], './bin/omnipilot-mcp.js');
+  assert.equal(pkg.bin['omniarm-mcp'], './bin/omniarm-mcp.js');
   assert.deepEqual(pkg.dependencies, {});
 
   const stat = await fs.stat(MCP_BIN);
-  assert.equal((stat.mode & 0o111) !== 0, true, 'omnipilot-mcp.js must be executable');
+  assert.equal((stat.mode & 0o111) !== 0, true, 'omniarm-mcp.js must be executable');
 
   const raw = await fs.readFile(MCP_BIN, 'utf8');
   assert.ok(raw.startsWith('#!/usr/bin/env node\n'), 'must start with node shebang and LF');
   assert.equal(raw.includes('\r\n'), false, 'must use LF line endings');
 });
 
-test('omnipilot-mcp --help and --version exit cleanly', async () => {
+test('omniarm-mcp --help and --version exit cleanly', async () => {
   const help = await execFileAsync(process.execPath, [MCP_BIN, '--help']);
-  assert.match(help.stdout, /OmniPilot MCP Server/);
+  assert.match(help.stdout, /OmniArm MCP Server/);
   assert.equal(help.stderr, '');
 
   const ver = await execFileAsync(process.execPath, [MCP_BIN, '--version']);
@@ -103,7 +103,7 @@ test('stdio JSON-RPC lifecycle: initialize, initialized, ping, tools/list, error
         { jsonrpc: '2.0', id: 7, method: 'unknown/method' },
         '{bad json',
       ],
-      { OMNIPILOT_HOME: tmpHome },
+      { OMNIARM_HOME: tmpHome },
     );
 
     assert.equal(code, 0);
@@ -119,7 +119,7 @@ test('stdio JSON-RPC lifecycle: initialize, initialized, ping, tools/list, error
     const init = byId.get(1);
     assert.equal(init.result.protocolVersion, LATEST_PROTOCOL_VERSION);
     assert.deepEqual(init.result.capabilities, { tools: {} });
-    assert.equal(init.result.serverInfo.name, 'omnipilot-mcp');
+    assert.equal(init.result.serverInfo.name, 'omniarm-mcp');
     assert.ok(typeof init.result.instructions === 'string' && init.result.instructions.length > 20);
 
     // 2: ping
@@ -376,8 +376,8 @@ test('macros: sanitizeMacroName rejects traversal, save/list/load with {{var}}/d
     assert.equal(list.length, 1);
     assert.equal(list[0].name, 'search_flow');
 
-    const loaded = await loadMacro({ name: 'search_flow', vars: { query: 'OmniPilot' }, stateDir: tmpHome });
-    assert.equal(loaded.steps[1].text, 'OmniPilot');
+    const loaded = await loadMacro({ name: 'search_flow', vars: { query: 'OmniArm' }, stateDir: tmpHome });
+    assert.equal(loaded.steps[1].text, 'OmniArm');
 
     // Verify via MCP omni_workflow too
     const wfHandler = createMcpMessageHandler({

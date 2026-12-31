@@ -1,5 +1,5 @@
 /**
- * Safe zero-eval arithmetic & coordinate expression evaluator for OmniScript and OmniPilot CLI.
+ * Safe zero-eval arithmetic & coordinate expression evaluator for OmniScript and OmniArm CLI.
  * Supports: + - * / % ( ), numbers, percentages (50%), variables, min/max/round/floor/ceil/abs,
  * and normalized coordinates norm(0.5, 0.25) -> screen pixel coordinates.
  */

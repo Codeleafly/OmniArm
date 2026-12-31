@@ -2,7 +2,7 @@
 
 **Low-cost (under ₹2,000), zero-solder, 4-DOF desktop robotic arm built for AI coding agents and standalone mobile control.**
 
-Converted from **OmniPilot** (preserved in the `archive/omnipilot` branch).
+Converted from **OmniArm** (preserved in the `archive/omniarm` branch).
 
 - **Eyes (External Phone Camera):** An Android phone mounted **outside/above** the workspace (not on the arm) shows the AI model the entire robot arm, objects, and drawing surface.
 - **Brain (AI Agent / CLI / MCP):** Zero-dependency Node.js daemon (`cli/`), HMAC-SHA256 auth, stdio MCP server, OmniScript DSL, 2D geometry `draw` engine, and a **Virtual Arm Simulator** (`cli/src/sim/virtual-arm.js`) for zero-hardware testing on Termux.

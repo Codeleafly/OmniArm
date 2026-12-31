@@ -1,8 +1,8 @@
 # PLAN.md — OmniArm Architecture, BOM & Implementation Blueprint
 
-> **Goal:** Convert **OmniPilot**'s proven, zero-dependency AI-agent control bridge into **OmniArm** — a low-cost (**under ₹2,000**), zero-solder, **4-DOF desktop robotic arm** controlled by AI coding agents (e.g., JARVIS, Antigravity, Claude Code, Codex) and a specialized Android companion app.
+> **Goal:** Convert **OmniArm**'s proven, zero-dependency AI-agent control bridge into **OmniArm** — a low-cost (**under ₹2,000**), zero-solder, **4-DOF desktop robotic arm** controlled by AI coding agents (e.g., JARVIS, Antigravity, Claude Code, Codex) and a specialized Android companion app.
 >
-> **Core Concept:** Just like OmniPilot gives AI agents *eyes and hands* to operate Android/Desktop/Browser UIs, **OmniArm** gives AI agents **eyes and hands in the physical world**:
+> **Core Concept:** Just like OmniArm gives AI agents *eyes and hands* to operate Android/Desktop/Browser UIs, **OmniArm** gives AI agents **eyes and hands in the physical world**:
 > - **Eyes (External Camera):** An **Android phone mounted outside/above** (NOT on the robot arm) captures the entire robot arm + workspace + objects/paper so the AI model can visually see the arm's full silhouette, target objects, and results.
 > - **Brain (AI Agent / CLI / MCP):** Reused `cli/` daemon (`omniarm serve`) + stdio MCP server (`omniarm-mcp`) + OmniArmScript DSL + geometry `draw` engine.
 > - **Hands (Microcontroller + Servos):** `ESP32-WROOM-32` (38-Pin) driving `4× TowerPro SG92R (180°)` servos with smooth non-blocking `millis()` motion and software angle clamping.
@@ -12,7 +12,7 @@
 ## 1. Collaboration & Project Status
 
 - **Status:** Hardware parts are **NOT purchased yet** (Phase 2). We are designing and preparing firmware, simulator, Android companion app, and GitHub Actions CI ahead of time.
-- **Primary Phase 1 Context:** Software-only JARVIS / OmniPilot project for **National Science Day (28 Feb 2027)**.
+- **Primary Phase 1 Context:** Software-only JARVIS / OmniArm project for **National Science Day (28 Feb 2027)**.
 - **Dev Environment Constraints (CRITICAL):**
   - **Device:** Android phone + **Termux ONLY** (no PC/laptop).
   - **Data quota:** Limited (~1 GB/day).
@@ -65,7 +65,7 @@
                   +----------------------------------------------+
 ```
 
-### Typical AI Agent Control Loop (Like OmniPilot, for Physical Space)
+### Typical AI Agent Control Loop (Like OmniArm, for Physical Space)
 1. Start daemon once: `omniarm serve` (prints smart pairing URL).
 2. Connect targets:
    - **External Camera Phone** (running specialized OmniArm Android app, positioned outside/above the arm so the full robot body & workspace are visible).
@@ -193,12 +193,12 @@
 
 ---
 
-## 5. OmniPilot → OmniArm Conversion Map (Keep/Rename vs Remove)
+## 5. OmniArm → OmniArm Conversion Map (Keep/Rename vs Remove)
 
 *(Reuse the proven zero-dependency AI-agent bridge; remove unrelated OS automation code.)*
 
 ### Keep & Rename/Adapt
-| Current OmniPilot Module | OmniArm Role | Action |
+| Current OmniArm Module | OmniArm Role | Action |
 | :--- | :--- | :--- |
 | `cli/src/ws/frames.js` & `ws/server.js` | Multi-target RFC 6455 WS server (`esp32`, `android`, `sim`) | **Keep & Rename** |
 | `cli/src/auth/hmac.js` | Pairing code + HMAC-SHA256 + session token rotation | **Keep & Reuse** |
@@ -217,7 +217,7 @@
 - `extension/` — Entire Chromium MV3 browser extension.
 - `desktop/` — Entire Go Windows/Linux/macOS agent.
 - `android/app/src/main/java/.../accessibility/` — `GestureEngine`, `UiTreeSerializer`, `UiNavigator`, `ComboEngine`, `PilotAccessibilityService`.
-- `android/app/src/main/java/.../ime/` — `OmniPilotImeService`, `KeyCodeMapper`.
+- `android/app/src/main/java/.../ime/` — `OmniArmImeService`, `KeyCodeMapper`.
 - `android/app/src/main/java/.../capture/` — `ScreenCaptureManager`, `InternalAudioRecorder` (replace with external **CameraX** capture for arm observation!).
 - `android/app/src/main/java/.../files/` & `github`/`play` dual-flavor split (collapse to a single clean APK).
 - `android/app/src/main/java/.../ui/RestrictedSettingsSheet.kt`.
@@ -296,10 +296,10 @@ OmniArm/
 ## 8. Implementation Roadmap (Milestones)
 
 1. **Stage A — Archive & Cleanup (Branch `feat/omniarm-pivot`):**
-   - Tag/branch old OmniPilot state (`archive/omnipilot`) so nothing is ever lost.
+   - Tag/branch old OmniArm state (`archive/omniarm`) so nothing is ever lost.
    - Remove `extension/`, `desktop/`, and OS-automation code from `android/` and `cli/`.
 2. **Stage B — CLI, MCP & Virtual Arm Simulator:**
-   - Rename `omnipilot` → `omniarm` / `omniarm-mcp`.
+   - Rename `omniarm` → `omniarm` / `omniarm-mcp`.
    - Swap `schema.js` commands to `arm.*` + `camera.*`.
    - Build `cli/src/sim/virtual-arm.js` so AI agents can test the full observe-move-draw loop on Termux with **zero hardware**.
 3. **Stage C — ESP32 Firmware + GitHub Actions CI (`build_esp32.yml`):**

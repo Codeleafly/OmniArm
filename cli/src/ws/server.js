@@ -177,7 +177,7 @@ export class PilotWsServer extends EventEmitter {
         const devices = this.getConnectedDevices();
         const body = JSON.stringify({
           ok: true,
-          service: 'omnipilot',
+          service: 'omniarm',
           connected: devices.length > 0,
           deviceCount: devices.length,
         });
@@ -268,7 +268,7 @@ export class PilotWsServer extends EventEmitter {
         ok: false,
         error: {
           code: ERROR_CODES.ERR_DEVICE_OFFLINE,
-          message: 'No device is currently connected to the OmniPilot server.',
+          message: 'No device is currently connected to the OmniArm server.',
         },
       };
     }
