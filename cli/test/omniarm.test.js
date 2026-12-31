@@ -5,6 +5,8 @@ import {
   SUPPORTED_PLATFORMS,
   validateCommandParams,
 } from '../src/protocol/schema.js';
+import { Esp32HttpBridge } from '../src/bridge/esp32-http.js';
+import { computeDiscoveryTag } from '../src/discovery/udp-beacon.js';
 import { VirtualArm } from '../src/sim/virtual-arm.js';
 
 test('schema supports esp32/sim platforms and arm.*/camera.* commands', () => {
@@ -158,4 +160,83 @@ test('sequential center 90, sweep test, wave, and camera.torch work as specified
   const sweepRes = arm.execute('arm.sweep_test', { interrupt: true });
   assert.equal(sweepRes.activeTask.command, 'arm.sweep_test');
   assert.equal(sweepRes.sequencePending, 11);
+});
+
+test('Esp32HttpBridge uses POST for mutations, forwards X-OmniArm-Token, and handles HTTP 409/401', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, method: init.method, token: init.headers['X-OmniArm-Token'] });
+    const parsed = new URL(url);
+    if (parsed.pathname === '/api/move' && init.headers['X-OmniArm-Token'] !== 'secret-tok') {
+      return {
+        ok: false,
+        status: 403,
+        text: async () => JSON.stringify({ ok: false, error: 'ERR_AUTH_FAILED', message: 'Invalid token' }),
+      };
+    }
+    if (parsed.pathname === '/api/home') {
+      return {
+        ok: false,
+        status: 409,
+        text: async () => JSON.stringify({ ok: false, error: 'ERR_ESTOP_ACTIVE', message: 'E-STOP is active.' }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, platform: 'esp32', angles: { base: 120, shoulder: 90, elbow: 90, claw: 90 } }),
+    };
+  };
+
+  const bridge = new Esp32HttpBridge({
+    baseUrl: 'http://192.168.4.1',
+    token: 'secret-tok',
+    fetchImpl: fakeFetch,
+  });
+
+  const st = await bridge.execute('arm.status');
+  assert.equal(st.ok, true);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].token, 'secret-tok');
+
+  const mv = await bridge.execute('arm.move', { base: 120, interrupt: true });
+  assert.equal(mv.ok, true);
+  assert.equal(calls[1].method, 'POST');
+  assert.match(calls[1].url, /\/api\/move\?base=120&interrupt=1/);
+
+  const home = await bridge.execute('arm.home');
+  assert.equal(home.ok, false);
+  assert.equal(home.error.code, 'ERR_ESTOP_ACTIVE');
+
+  const intHome = await bridge.execute('arm.interrupt', { nextCommand: { command: 'arm.home', params: {} } });
+  assert.equal(intHome.ok, true);
+  assert.equal(calls[3].method, 'POST');
+  assert.match(calls[3].url, /\/api\/interrupt\?base=90&shoulder=90&elbow=90&claw=90/);
+
+  const cal = await bridge.execute('arm.calibrate', { joint: 'base', offset: -5, min: 15, max: 165 });
+  assert.equal(cal.ok, true);
+  assert.equal(calls[4].method, 'POST');
+  assert.match(calls[4].url, /\/api\/calibrate\?joint=base&offset=-5&min=15&max=165/);
+
+  const estop = await bridge.execute('arm.estop', { action: 'engage' });
+  assert.equal(estop.ok, true);
+  assert.equal(calls[5].method, 'POST');
+
+  const badTokBridge = new Esp32HttpBridge({
+    baseUrl: 'http://192.168.4.1',
+    token: 'wrong',
+    fetchImpl: fakeFetch,
+  });
+  const denied = await badTokBridge.execute('arm.move', { base: 90 });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.error.code, 'ERR_AUTH_FAILED');
+});
+
+test('computeDiscoveryTag returns deterministic 16-hex HMAC-SHA256 tag', () => {
+  const t1 = computeDiscoveryTag('my-token', 8765);
+  const t2 = computeDiscoveryTag('my-token', 8765);
+  const t3 = computeDiscoveryTag('other-token', 8765);
+  assert.match(t1, /^[0-9a-f]{16}$/);
+  assert.equal(t1, t2);
+  assert.notEqual(t1, t3);
 });

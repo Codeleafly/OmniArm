@@ -2,7 +2,13 @@
 
 // ============================================================
 // OmniArm Non-Blocking Smooth Motion Engine + Preemptive Interrupt
-// Mirrors cli/src/sim/virtual-arm.js for 100% sim <-> hardware parity.
+// Mirrors cli/src/sim/virtual-arm.js for sim <-> hardware parity.
+//
+// Angle Coordinate Convention:
+//   - Incoming commands specify LOGICAL angles (0..180 deg).
+//   - Per-joint calibration offsets_[] are added to produce PHYSICAL
+//     angles written to SG92R servos, clamped to [minLimit_, maxLimit_].
+//   - currentAngle()/targetAngle() report the clamped PHYSICAL angles.
 // ============================================================
 
 #include <Arduino.h>
@@ -27,6 +33,16 @@ public:
     ESP32PWM::allocateTimer(2);
     ESP32PWM::allocateTimer(3);
 
+    minLimit_[0] = BASE_MIN_DEG;     maxLimit_[0] = BASE_MAX_DEG;
+    minLimit_[1] = SHOULDER_MIN_DEG; maxLimit_[1] = SHOULDER_MAX_DEG;
+    minLimit_[2] = ELBOW_MIN_DEG;    maxLimit_[2] = ELBOW_MAX_DEG;
+    minLimit_[3] = CLAW_MIN_DEG;     maxLimit_[3] = CLAW_MAX_DEG;
+
+    pinMode(PIN_STATUS_LED, OUTPUT);
+    setLed(false);
+
+    // Stagger servo attach + initial 90 deg write (1-by-1) during one-time boot setup()
+    // so simultaneous 4-servo rush current never causes an ESP32 brownout reset.
     const uint8_t pins[4] = {
       PIN_SERVO_BASE, PIN_SERVO_SHOULDER, PIN_SERVO_ELBOW, PIN_SERVO_CLAW
     };
@@ -37,15 +53,11 @@ public:
       target_[i] = HOME_ANGLE_DEG;
       offsets_[i] = 0;
       servos_[i].write(HOME_ANGLE_DEG);
+      if (i < 3) {
+        delay(BOOT_ATTACH_STAGGER_MS);
+      }
     }
 
-    minLimit_[0] = BASE_MIN_DEG;     maxLimit_[0] = BASE_MAX_DEG;
-    minLimit_[1] = SHOULDER_MIN_DEG; maxLimit_[1] = SHOULDER_MAX_DEG;
-    minLimit_[2] = ELBOW_MIN_DEG;    maxLimit_[2] = ELBOW_MAX_DEG;
-    minLimit_[3] = CLAW_MIN_DEG;     maxLimit_[3] = CLAW_MAX_DEG;
-
-    pinMode(PIN_STATUS_LED, OUTPUT);
-    digitalWrite(PIN_STATUS_LED, LOW);
     lastTickMs_ = millis();
   }
 
@@ -67,8 +79,9 @@ public:
       return;
     }
 
-    if (holdUntilMs_ > 0) {
+    if (holding_) {
       if ((int32_t)(now - holdUntilMs_) < 0) return;
+      holding_ = false;
       holdUntilMs_ = 0;
     }
 
@@ -77,24 +90,31 @@ public:
       queueHead_ = (queueHead_ + 1) % MAX_QUEUE;
       queueCount_--;
       applyPose(next.base, next.shoulder, next.elbow, next.claw);
-      holdUntilMs_ = (next.holdMs > 0) ? (now + next.holdMs) : 0;
+      if (next.holdMs > 0) {
+        holdUntilMs_ = now + next.holdMs;
+        holding_ = true;
+      } else {
+        holdUntilMs_ = 0;
+        holding_ = false;
+      }
     }
   }
 
   // Preemptive Interrupt: immediately stops current move/sequence & bumps epoch.
   bool interrupt() {
-    bool hadWork = isMoving() || queueCount_ > 0 || holdUntilMs_ > 0;
+    bool hadWork = hasActiveWork();
     epoch_++;
     queueHead_ = 0;
     queueTail_ = 0;
     queueCount_ = 0;
+    holding_ = false;
     holdUntilMs_ = 0;
     for (int i = 0; i < 4; i++) {
       target_[i] = current_[i];
     }
     if (hadWork) {
       interruptCount_++;
-      digitalWrite(PIN_STATUS_LED, HIGH);
+      setLed(true);
     }
     return hadWork;
   }
@@ -103,10 +123,13 @@ public:
     if (estop_) return false;
     if (preempt) {
       interrupt();
-    } else {
+    } else if (queueCount_ > 0 || holding_) {
+      // Bump epoch when replacing an active queued sequence so callers can detect the transition.
+      epoch_++;
       queueHead_ = 0;
       queueTail_ = 0;
       queueCount_ = 0;
+      holding_ = false;
       holdUntilMs_ = 0;
     }
     applyPose(base, shoulder, elbow, claw);
@@ -159,10 +182,13 @@ public:
   bool isLedOn() const { return ledOn_; }
 
   bool enqueueSequence(const PoseStep* steps, uint8_t count, bool preempt = true) {
-    if (estop_ || count == 0) return false;
+    if (estop_ || steps == nullptr || count == 0) return false;
     if (preempt) interrupt();
-    uint8_t n = (count > MAX_QUEUE) ? MAX_QUEUE : count;
-    for (uint8_t i = 0; i < n; i++) {
+    if (queueCount_ >= MAX_QUEUE) return false;
+    if (count > (MAX_QUEUE - queueCount_)) return false;
+
+    for (uint8_t i = 0; i < count; i++) {
+      if (queueCount_ >= MAX_QUEUE) break;
       queue_[queueTail_] = steps[i];
       queueTail_ = (queueTail_ + 1) % MAX_QUEUE;
       queueCount_++;
@@ -170,22 +196,29 @@ public:
     return true;
   }
 
+  // E-STOP holds the arm at its current interpolated position by locking targets and
+  // halting updates. Trade-off: keeps suspended payloads from dropping suddenly, though
+  // a mechanically jammed SG92R may draw stall current — always cut external 5V power if
+  // a servo is physically obstructed or buzzing loudly.
   void engageEstop() {
     interrupt();
     estop_ = true;
-    digitalWrite(PIN_STATUS_LED, HIGH);
+    setLed(true);
   }
 
   void clearEstop() {
     estop_ = false;
-    digitalWrite(PIN_STATUS_LED, LOW);
+    setLed(false);
   }
 
   void setPaused(bool p) { paused_ = p; }
-  void setSpeed(uint8_t stepDeg, uint32_t stepDelayMs) {
+  void setSpeed(uint8_t stepDeg, uint32_t stepDelayMs, const char* level = "normal") {
     stepDeg_ = constrain(stepDeg, 1, 6);
     stepDelayMs_ = constrain(stepDelayMs, 5, 100);
+    speedLevel_ = level;
   }
+
+  const char* speedLevel() const { return speedLevel_; }
 
   void setCalibration(uint8_t joint, int offset, int minDeg, int maxDeg) {
     if (joint >= 4) return;
@@ -194,12 +227,19 @@ public:
     maxLimit_[joint] = constrain(maxDeg, minLimit_[joint], 180);
   }
 
+  int offset(uint8_t joint) const { return (joint < 4) ? offsets_[joint] : 0; }
+  int minLimit(uint8_t joint) const { return (joint < 4) ? minLimit_[joint] : 0; }
+  int maxLimit(uint8_t joint) const { return (joint < 4) ? maxLimit_[joint] : 180; }
+
   bool isMoving() const {
     for (int i = 0; i < 4; i++) {
       if (current_[i] != target_[i]) return true;
     }
     return false;
   }
+
+  bool isHolding() const { return holding_; }
+  bool hasActiveWork() const { return isMoving() || queueCount_ > 0 || holding_; }
 
   bool isEstop() const { return estop_; }
   bool isPaused() const { return paused_; }
@@ -229,8 +269,10 @@ private:
 
   uint8_t stepDeg_ = DEFAULT_STEP_DEG;
   uint32_t stepDelayMs_ = DEFAULT_STEP_DELAY_MS;
+  const char* speedLevel_ = "normal";
   uint32_t lastTickMs_ = 0;
   uint32_t holdUntilMs_ = 0;
+  bool holding_ = false;
 
   PoseStep queue_[MAX_QUEUE];
   uint8_t queueHead_ = 0;

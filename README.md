@@ -2,12 +2,11 @@
 
 **Low-cost (under ₹2,000), zero-solder, 4-DOF desktop robotic arm built for AI coding agents and standalone mobile control.**
 
-Converted from **OmniArm** (preserved in the `archive/omniarm` branch).
+Built on a zero-dependency Node.js AI-agent bridge architecture tailored specifically for physical 4-DOF robotics.
 
-- **Eyes (External Phone Camera):** An Android phone mounted **outside/above** the workspace (not on the arm) shows the AI model the entire robot arm, objects, and drawing surface.
-- **Brain (AI Agent / CLI / MCP):** Zero-dependency Node.js daemon (`cli/`), HMAC-SHA256 auth, stdio MCP server, OmniScript DSL, 2D geometry `draw` engine, and a **Virtual Arm Simulator** (`cli/src/sim/virtual-arm.js`) for zero-hardware testing on Termux.
-- **Hands (`firmware/` — ESP32-WROOM-32, 38-Pin):** Drives `4× TowerPro SG92R (180°)` servos with smooth non-blocking `millis()` stepping, soft angle clamping, **preemptive interrupt (`arm.interrupt`)**, E-STOP, and standalone Wi-Fi AP web control (`http://192.168.4.1`).
-- **Companion App (`android/`):** Material You Jetpack Compose app skeleton kept for external **CameraX** observation, manual 4-joint sliders, E-STOP, and WebSocket/AP bridge (OS Accessibility, IME, MediaProjection, and file-manager modules removed).
+- **Eyes (External Phone Camera — Stage D):** An Android phone mounted **outside/above** the workspace (not on the arm) shows the AI model the entire robot arm, objects, and drawing surface. In **`v0.0.1-alpha`**, the Android app provides **Direct ESP32 HTTP control + `CAMERA` permission + `TorchController` workspace flashlight + UDP `8766` Auto-Find CLI**; live CameraX snapshot capture & `PilotWsClient` streaming are queued for Stage D.
+- **Brain (AI Agent / CLI / MCP):** Zero-dependency Node.js daemon (`cli/`), HMAC-SHA256 auth, stdio MCP server (`omniarm-mcp`), OmniScript DSL, 2D geometry `draw` engine, an **ESP32 HTTP Bridge (`cli/src/bridge/esp32-http.js`)**, and a **Virtual Arm Simulator (`cli/src/sim/virtual-arm.js`)** for zero-hardware testing on Termux.
+- **Hands (`firmware/04_omniarm_controller` — ESP32-WROOM-32, 38-Pin):** Single consolidated all-in-one firmware driving `4× TowerPro SG92R (180°)` servos with staggered 1-by-1 boot centering, smooth non-blocking `millis()` stepping, soft angle clamping, **preemptive interrupt (`POST /api/interrupt`)**, **Auto 1-by-1 Center 90°**, wiring sweep test, wave & pick/drop demos, Serial test shortcuts (`9|t|w|p|h|s|e|c`), E-STOP, Wi-Fi reconnect + fallback AP, hardened UDP `8766` discovery (`15s` TTL + optional HMAC tag), and a **100% offline** standalone Wi-Fi AP web dashboard (`http://192.168.4.1`).
 
 ---
 
@@ -24,19 +23,38 @@ Converted from **OmniArm** (preserved in the `archive/omniarm` branch).
 
 - **Power:** External `5V / 2A+` → Breadboard `+` rail (`1000µF` cap: long leg `+`, short stripe `−`)
 - **Common Ground:** All servo Brown wires + external `−` + ESP32 `GND` → Breadboard `−` rail
-- **Code Flash:** ESP32 Micro-USB port via Android OTG + data-capable USB cable at offset **`0x0`**
+- **Code Flash:** ESP32 Micro-USB port via Android OTG + data-capable USB cable at offset **`0x0`** (keep external servo supply OFF during flashing)
 
 See [PLAN.md](PLAN.md) for the **complete verified BOM (₹1,145–₹1,451 vs ₹2,000 budget)**, vendor links, Sunboard cutout dimensions, and roadmap.
+
+---
+
+## Connecting Real ESP32 to `omniarm serve` / `omniarm-mcp`
+
+To keep the ESP32 binary compact (well under 2 MB, zero heavy WebSocket library bloat), the CLI includes a pure Node.js HTTP bridge adapter (`cli/src/bridge/esp32-http.js`):
+
+```bash
+# Direct CLI control (all mutations use HTTP POST + optional X-OmniArm-Token)
+omniarm esp32 status --url http://192.168.4.1
+omniarm esp32 center-seq --url http://192.168.4.1
+omniarm esp32 move --base 120 --shoulder 75 --interrupt --url http://192.168.4.1
+omniarm esp32 estop engage --url http://192.168.4.1
+
+# Bridge the real ESP32 into the daemon & MCP server (alongside Android/sim targets)
+omniarm serve --host 0.0.0.0 --esp32-url http://192.168.4.1 --esp32-token "<optional-token>"
+```
+
+When `--esp32-url` is provided, `omniarm devices`, `omniarm status`, and `omniarm-mcp` route `arm.*` commands over the ESP32's hardened `POST` API (returning `ERR_ESTOP_ACTIVE` on HTTP `409` and `ERR_AUTH_FAILED` on HTTP `401`/`403`).
 
 ---
 
 ## Preemptive Interrupt Feature (`arm.interrupt`)
 
 If the user tells the AI *"ruk jao"* (stop/change task) while the arm is moving or executing a multi-step sequence:
-- `arm.interrupt` immediately halts motion at the current angle, clears the queued sequence, increments `epoch`, and records `lastInterruptedTask`.
-- Optional `nextCommand` atomically executes the replacement action (e.g., `arm.home`, `arm.grip`, `arm.move`, `arm.pose`, `arm.sequence`) in the same round-trip.
-- Serial test (`03_demo_sequences`): send `s` (interrupt & stop), `h` (interrupt & home), `e` (E-STOP), `c` (clear E-STOP).
-- Web AP (`04_omniarm_controller`): dedicated **INTERRUPT**, **E-STOP**, and **RESUME** buttons + `/api/interrupt` endpoint.
+- **Virtual Simulator (`cli/src/sim/virtual-arm.js`):** Immediately halts motion at the current angle, clears the queued sequence, increments `taskEpoch` and `interruptCount`, records rich `lastInterruptedTask` metadata (angles, remaining steps, reason, epoch), and atomically executes optional `nextCommand`.
+- **ESP32 Firmware (`04_omniarm_controller.ino`):** Immediately halts motion, clears the queue, increments `epoch` and `interruptCount`, reports `interrupted: true` only when active motion or queued steps were actually preempted, and optionally moves to replacement joint angles passed to `POST /api/interrupt`. *(Full task-object history is kept in the simulator/CLI rather than ESP32 RAM to stay minimal.)*
+- **Serial Test Shortcuts (`115200` baud):** `9` (1-by-1 90°), `t` (wiring sweep), `w` (wave), `p` (pick & drop), `h` (interrupt & home), `s` (interrupt & stop), `e` (E-STOP), `c` (clear E-STOP).
+- **Web AP (`http://192.168.4.1`):** Dedicated **INTERRUPT**, **E-STOP**, and **RESUME** buttons backed by `POST /api/interrupt` and `POST /api/estop`.
 
 ---
 
@@ -44,9 +62,9 @@ If the user tells the AI *"ruk jao"* (stop/change task) while the arm is moving 
 
 ```bash
 find cli -name "*.js" -print0 | xargs -0 -n1 node --check
-node --test cli/test/*.test.js
+node --test cli/test/omniarm.test.js cli/test/protocol.test.js cli/test/auth.test.js cli/test/ws-frames.test.js
 ```
 
 ## Cloud Firmware Build (GitHub Actions)
 
-Heavy toolchains are never installed on Termux. Pushing to `firmware/**` triggers [build_esp32.yml](.github/workflows/build_esp32.yml), which compiles all 4 sketches with `arduino-cli` (`esp32:esp32:esp32:PartitionScheme=huge_app` + `ESP32Servo`) and uploads **`*.ino.merged.bin`** artifacts ready for `ESPFlash` (`0x0`).
+Heavy toolchains are never installed on Termux. Pushing to `firmware/**` triggers [build_esp32.yml](.github/workflows/build_esp32.yml), which compiles the single all-in-one **`04_omniarm_controller`** sketch with `arduino-cli` (`esp32:esp32:esp32:PartitionScheme=default` + `ESP32Servo`), trims trailing `0xFF` flash padding with `firmware/scripts/trim-merged-bin.mjs`, and uploads a compact **`*.ino.merged.bin`** artifact ready for `ESPFlash` (`0x0`).

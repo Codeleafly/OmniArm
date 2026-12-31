@@ -1,7 +1,7 @@
 /**
  * OmniArm Virtual 4-DOF Robotic Arm Simulator (Pure Node.js, Zero Dependencies)
  *
- * Mirrors the exact ESP32-WROOM-32 firmware behavior (firmware/lib/motion_engine/)
+ * Mirrors the exact ESP32-WROOM-32 firmware behavior (firmware/libraries/OmniArmCore/src/motion_engine.h)
  * so AI agents, MCP tools, and CLI commands can be tested on Termux before
  * physical hardware parts arrive.
  *

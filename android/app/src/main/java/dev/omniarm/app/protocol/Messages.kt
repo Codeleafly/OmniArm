@@ -22,11 +22,9 @@ object ErrorCodes {
     const val ERR_TARGET_NOT_FOUND = "ERR_TARGET_NOT_FOUND"
     const val ERR_AMBIGUOUS_TARGET = "ERR_AMBIGUOUS_TARGET"
     const val ERR_PAUSED_BY_USER = "ERR_PAUSED_BY_USER"
+    const val ERR_ESTOP_ACTIVE = "ERR_ESTOP_ACTIVE"
+    const val ERR_QUEUE_FULL = "ERR_QUEUE_FULL"
     const val ERR_USER_DENIED = "ERR_USER_DENIED"
-    const val ERR_ACCESSIBILITY_DISABLED = "ERR_ACCESSIBILITY_DISABLED"
-    const val ERR_MEDIA_PROJECTION_REQUIRED = "ERR_MEDIA_PROJECTION_REQUIRED"
-    const val ERR_AUDIO_BLOCKED_BY_APP = "ERR_AUDIO_BLOCKED_BY_APP"
-    const val ERR_STORAGE_PERMISSION = "ERR_STORAGE_PERMISSION"
     const val ERR_INVALID_PAYLOAD = "ERR_INVALID_PAYLOAD"
     const val ERR_UNKNOWN_COMMAND = "ERR_UNKNOWN_COMMAND"
     const val ERR_UNSUPPORTED = "ERR_UNSUPPORTED"
@@ -39,17 +37,21 @@ object Capabilities {
         "arm.status",
         "arm.move",
         "arm.home",
+        "arm.center_seq",
+        "arm.sweep_test",
+        "arm.wave",
         "arm.grip",
         "arm.pose",
         "arm.sequence",
         "arm.interrupt",
         "arm.estop",
         "arm.stop",
+        "arm.led",
+        "arm.calibrate",
+        "camera.torch",
         "camera.snapshot",
         "camera.stream_frame",
     )
-
-    fun android(imeActive: Boolean = false): List<String> = BASE_ANDROID
 }
 
 @Serializable
@@ -94,22 +96,9 @@ data class CmdResponseMsg(
 )
 
 @Serializable
-data class ScreenInfo(
-    val width: Int,
-    val height: Int,
-    val densityDpi: Int,
-    val rotation: Int,
-)
-
-@Serializable
 data class PermissionsState(
-    val accessibility: Boolean,
-    val mediaProjection: Boolean,
-    val storage: Boolean,
-    val audioRecord: Boolean,
+    val camera: Boolean,
     val notification: Boolean,
-    val imeEnabled: Boolean = false,
-    val imeActive: Boolean = false,
 )
 
 @Serializable
@@ -117,111 +106,12 @@ data class DeviceStatusMsg(
     val type: String = "device_status",
     val paused: Boolean,
     val permissions: PermissionsState,
-    val screen: ScreenInfo,
-    val activePackage: String?,
     val batteryLevel: Int,
     val platform: String = "android",
     val sdkInt: Int,
     val deviceName: String,
     val appVersion: String,
-    val flavor: String,
     val capabilities: List<String> = Capabilities.BASE_ANDROID,
-)
-
-@Serializable
-data class BoundsDto(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
-)
-
-@Serializable
-data class PointDto(
-    val x: Int,
-    val y: Int,
-)
-
-@Serializable
-data class UiElementDto(
-    val index: Int,
-    val text: String,
-    val contentDesc: String,
-    val resourceId: String,
-    val className: String,
-    val bounds: BoundsDto,
-    val center: PointDto,
-    val clickable: Boolean,
-    val longClickable: Boolean,
-    val editable: Boolean,
-    val scrollable: Boolean,
-    val checkable: Boolean,
-    val checked: Boolean,
-    val focused: Boolean,
-    val enabled: Boolean,
-)
-
-@Serializable
-data class GestureStrokeSpec(
-    val points: List<List<Float>>,
-    val startMs: Long = 0L,
-    val durationMs: Long = 300L,
-    val smooth: Boolean = false,
-    val willContinue: Boolean = false,
-    val id: String? = null,
-    val continuesFrom: String? = null,
-)
-
-@Serializable
-data class GestureSegmentSpec(
-    val strokes: List<GestureStrokeSpec>,
-)
-
-@Serializable
-data class JoystickButtonSpec(
-    val x: Int,
-    val y: Int,
-    val atMs: Long = 0L,
-    val durationMs: Long = 50L,
-)
-
-@Serializable
-data class ComboStepSpec(
-    val type: String,
-    val x: Int? = null,
-    val y: Int? = null,
-    val x1: Int? = null,
-    val y1: Int? = null,
-    val x2: Int? = null,
-    val y2: Int? = null,
-    val button: String? = null,
-    val clicks: Int? = null,
-    val direction: String? = null,
-    val amount: Int? = null,
-    val durationMs: Long? = null,
-    val holdStartMs: Long? = null,
-    val holdEndMs: Long? = null,
-    val human: Boolean = false,
-    val jitter: Int? = null,
-    val curve: Int? = null,
-    val points: List<List<Float>>? = null,
-    val staggerMs: Long = 0L,
-    val key: String? = null,
-    val action: String? = null,
-    val repeat: Int? = null,
-    val text: String? = null,
-    val clear: Boolean = false,
-    val submit: Boolean = false,
-    val mode: String? = null,
-    val delayMs: Long? = null,
-    val angle: Double? = null,
-    val distance: Int? = null,
-    val dx: Int? = null,
-    val dy: Int? = null,
-    val waypoints: List<List<Float>>? = null,
-    val moveMs: Long? = null,
-    val holdMs: Long? = null,
-    val buttons: List<JoystickButtonSpec>? = null,
 )
 
 @Serializable

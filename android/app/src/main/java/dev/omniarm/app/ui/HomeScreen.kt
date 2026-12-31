@@ -2,12 +2,15 @@ package dev.omniarm.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -19,18 +22,21 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.omniarm.app.BuildConfig
 
 data class ArmUiState(
     val esp32Url: String = "http://192.168.4.1",
     val apiToken: String = "",
+    val allowLanHttp: Boolean = false,
     val base: Float = 90f,
     val shoulder: Float = 90f,
     val elbow: Float = 90f,
@@ -45,11 +51,14 @@ data class ArmUiState(
     val statusText: String = "Ready — connect phone to OmniArm-XXXX AP",
 )
 
+private val CompactButtonPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+
 @Composable
 fun OmniArmHomeScreen(
     state: ArmUiState,
     onUrlChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
+    onAllowLanHttpChange: (Boolean) -> Unit,
     onJointChange: (joint: String, value: Float) -> Unit,
     onRequestCamera: () -> Unit,
     onToggleTorch: () -> Unit,
@@ -74,6 +83,8 @@ fun OmniArmHomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -114,7 +125,7 @@ fun OmniArmHomeScreen(
                         onValueChange = onUrlChange,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("AP URL (http://192.168.4.1)") },
+                        label = { Text("ESP32 URL (http://192.168.4.1)") },
                     )
                     OutlinedTextField(
                         value = state.apiToken,
@@ -122,8 +133,29 @@ fun OmniArmHomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("Optional X-OmniArm-Token") },
+                        label = { Text("Optional X-OmniArm-Token (memory only)") },
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Allow Local LAN HTTP (192.168.x.x / 10.x.x.x)",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                text = "Warning: unencrypted LAN HTTP. Android OS network_security_config still restricts cleartext to 192.168.4.1, 127.0.0.1 & localhost unless using HTTPS or omniarm serve.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.allowLanHttp,
+                            onCheckedChange = onAllowLanHttpChange,
+                        )
+                    }
                     Text(
                         text = state.statusText,
                         style = MaterialTheme.typography.bodySmall,
@@ -139,15 +171,27 @@ fun OmniArmHomeScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefreshStatus, modifier = Modifier.weight(1f)) {
-                            Text("REFRESH")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onRefreshStatus,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text("STATUS", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                         }
-                        OutlinedButton(onClick = onDiscoverCli, modifier = Modifier.weight(1f)) {
-                            Text("AUTO-FIND CLI")
+                        OutlinedButton(
+                            onClick = onDiscoverCli,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text("FIND CLI", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                         }
-                        OutlinedButton(onClick = onToggleLed, modifier = Modifier.weight(1f)) {
-                            Text(if (state.ledOn) "LED: ON" else "LED: OFF")
+                        OutlinedButton(
+                            onClick = onToggleLed,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text(if (state.ledOn) "LED ON" else "LED OFF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -162,22 +206,27 @@ fun OmniArmHomeScreen(
                     Text("External Camera & AI Flashlight", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = if (state.cameraGranted) {
-                            "Mount phone outside/above so AI sees full arm + workspace."
+                            "Camera permission granted & torch ready. (v0.0.1-alpha: Direct HTTP + Torch; live CameraX snapshot capture is planned for Stage D.)"
                         } else {
-                            "Grant camera access for external vision & lighting control."
+                            "Grant camera access for external lighting control (CameraX live snapshot capture planned for Stage D)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!state.cameraGranted) {
-                            OutlinedButton(onClick = onRequestCamera, modifier = Modifier.weight(1f)) {
-                                Text("GRANT CAMERA")
+                            OutlinedButton(
+                                onClick = onRequestCamera,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = CompactButtonPadding,
+                            ) {
+                                Text("GRANT CAMERA", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Button(
                             onClick = onToggleTorch,
                             modifier = Modifier.weight(1f),
+                            contentPadding = CompactButtonPadding,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (state.torchOn) {
                                     MaterialTheme.colorScheme.tertiary
@@ -186,7 +235,7 @@ fun OmniArmHomeScreen(
                                 },
                             ),
                         ) {
-                            Text(if (state.torchOn) "FLASHLIGHT: ON" else "FLASHLIGHT: OFF")
+                            Text(if (state.torchOn) "FLASHLIGHT: ON" else "FLASHLIGHT: OFF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -222,40 +271,60 @@ fun OmniArmHomeScreen(
                         Text("AUTO 1-BY-1 CENTER 90° (SAFE)")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onSweepTest, modifier = Modifier.weight(1f)) { Text("WIRING TEST") }
-                        OutlinedButton(onClick = onHome, modifier = Modifier.weight(1f)) { Text("HOME 90°") }
+                        OutlinedButton(onClick = onSweepTest, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("WIRING TEST", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(onClick = onHome, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("HOME 90°", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onWaveDemo, modifier = Modifier.weight(1f)) { Text("WAVE DEMO") }
-                        OutlinedButton(onClick = onDemoPickDrop, modifier = Modifier.weight(1f)) { Text("PICK & DROP") }
+                        OutlinedButton(onClick = onWaveDemo, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("WAVE DEMO", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(onClick = onDemoPickDrop, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("PICK & DROP", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Text("Speed: ${state.speedLevel.uppercase()}", style = MaterialTheme.typography.labelMedium)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onSpeedChange("slow") }, modifier = Modifier.weight(1f)) { Text("SLOW") }
-                        OutlinedButton(onClick = { onSpeedChange("normal") }, modifier = Modifier.weight(1f)) { Text("NORMAL") }
-                        OutlinedButton(onClick = { onSpeedChange("fast") }, modifier = Modifier.weight(1f)) { Text("FAST") }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { onSpeedChange("slow") }, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("SLOW", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(onClick = { onSpeedChange("normal") }, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("NORMAL", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(onClick = { onSpeedChange("fast") }, modifier = Modifier.weight(1f), contentPadding = CompactButtonPadding) {
+                            Text("FAST", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
 
             // Preemptive Interrupt & Emergency Stop
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = onInterrupt,
                     modifier = Modifier.weight(1f),
+                    contentPadding = CompactButtonPadding,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
                 ) {
-                    Text("INTERRUPT")
+                    Text("STOP", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 }
                 Button(
                     onClick = onEstopEngage,
                     modifier = Modifier.weight(1f),
+                    contentPadding = CompactButtonPadding,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text("E-STOP")
+                    Text("E-STOP", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 }
-                OutlinedButton(onClick = onEstopClear, modifier = Modifier.weight(1f)) {
-                    Text("RESUME")
+                OutlinedButton(
+                    onClick = onEstopClear,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = CompactButtonPadding,
+                ) {
+                    Text("RESUME", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 }
             }
 

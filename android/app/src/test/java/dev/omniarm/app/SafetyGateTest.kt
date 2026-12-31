@@ -88,8 +88,8 @@ class SafetyGateTest {
     @Test
     fun clearLogs_emptiesRecentLogEntries() {
         SafetyGate.clearLogs()
-        SafetyGate.recordLog("tap", true)
-        SafetyGate.recordLog("type", false)
+        SafetyGate.recordLog("arm.move", true)
+        SafetyGate.recordLog("arm.home", false)
         assertTrue(SafetyGate.recentLogs.value.size == 2)
         SafetyGate.clearLogs()
         assertTrue(SafetyGate.recentLogs.value.isEmpty())

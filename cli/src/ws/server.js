@@ -49,6 +49,7 @@ export class PilotWsServer extends EventEmitter {
     maxPayloadBytes = MAX_WS_PAYLOAD_BYTES,
     maxDevices = 32,
     onActivity = null,
+    esp32Bridge = null,
   } = {}) {
     super();
     this.host = host;
@@ -60,6 +61,7 @@ export class PilotWsServer extends EventEmitter {
     this.maxPayloadBytes = maxPayloadBytes;
     this.maxDevices = maxDevices;
     this.onActivity = onActivity;
+    this.esp32Bridge = esp32Bridge;
 
     this.httpServer = null;
     this.activeSessions = new Map();
@@ -247,6 +249,9 @@ export class PilotWsServer extends EventEmitter {
         out.push(this.#formatDeviceInfo(session));
       }
     }
+    if (this.esp32Bridge) {
+      out.push(this.esp32Bridge.formatDeviceInfo());
+    }
     return out;
   }
 
@@ -255,8 +260,29 @@ export class PilotWsServer extends EventEmitter {
       const devices = this.getConnectedDevices();
       return devices.length > 0 ? devices[0] : null;
     }
+    if (this.#matchesEsp32Bridge(target)) {
+      return this.esp32Bridge.formatDeviceInfo();
+    }
     const resolved = this.#resolveTargetSession(target);
     return resolved.ok ? this.#formatDeviceInfo(resolved.session) : null;
+  }
+
+  #matchesEsp32Bridge(target) {
+    if (!this.esp32Bridge) return false;
+    const trimmed = typeof target === 'string' ? target.trim().toLowerCase() : '';
+    if (!trimmed) {
+      const liveWs = Array.from(this.activeSessions.values()).filter(
+        (s) => s.authenticated && !s.closed && !s.socket.destroyed,
+      );
+      return liveWs.length === 0;
+    }
+    const info = this.esp32Bridge.formatDeviceInfo();
+    const idLower = info.deviceId.toLowerCase();
+    const nameLower = info.deviceName.toLowerCase();
+    if (trimmed === idLower || trimmed === 'esp32' || trimmed === nameLower) {
+      return true;
+    }
+    return trimmed.length >= 3 && nameLower.includes(trimmed) && !this.#resolveTargetSession(target).ok;
   }
 
   #resolveTargetSession(target) {
@@ -380,6 +406,27 @@ export class PilotWsServer extends EventEmitter {
           deduplicated: true,
         };
       }
+    }
+
+    if (this.esp32Bridge && this.#matchesEsp32Bridge(options.target) && (command.startsWith('arm.') || command === 'device_info')) {
+      const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 15_000;
+      const bridgeRes = command === 'device_info'
+        ? { ok: true, data: this.esp32Bridge.formatDeviceInfo() }
+        : await this.esp32Bridge.execute(command, params, { timeoutMs });
+      if (actionId) {
+        this.actionIdCache.set(actionId, {
+          status: bridgeRes.ok ? 'executed' : 'failed',
+          result: bridgeRes.ok ? (bridgeRes.data ?? null) : null,
+          error: bridgeRes.ok ? null : (bridgeRes.error ?? null),
+        });
+      }
+      this.recordHistoryEvent({
+        deviceId: this.esp32Bridge.deviceId,
+        action: command,
+        params,
+        ok: bridgeRes.ok,
+      });
+      return bridgeRes;
     }
 
     const resolved = this.#resolveTargetSession(options.target);

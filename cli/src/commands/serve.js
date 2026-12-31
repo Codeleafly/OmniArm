@@ -10,6 +10,7 @@ import {
   getStateDir,
 } from '../config.js';
 import { AuthManager } from '../auth/hmac.js';
+import { Esp32HttpBridge } from '../bridge/esp32-http.js';
 import { startDiscoveryBeacon } from '../discovery/udp-beacon.js';
 import { readDaemonState } from '../ipc/client.js';
 import { IpcServer } from '../ipc/server.js';
@@ -26,6 +27,8 @@ Options:
   --port <num>           WebSocket listen port (default: 8765)
   --public-url <url>     Public ws:// or wss:// URL printed with pairing code
   --out-dir <path>       Capture directory recorded in daemon state (default: ./screenshots_omniArm)
+  --esp32-url <url>      Bridge real ESP32 HTTP API (e.g. http://192.168.4.1) into daemon/MCP
+  --esp32-token <tok>    Optional X-OmniArm-Token for ESP32 bridge & UDP discovery tag
   --daemon               Run server detached in background
   --idle-timeout <sec>   Auto-shutdown after N idle seconds (0 = disabled)
   --json                 Output startup info as JSON (best with --daemon)
@@ -46,6 +49,8 @@ export async function startDaemonInstance({
   heartbeatIntervalMs,
   heartbeatTimeoutMs,
   authTimeoutMs,
+  esp32Url = null,
+  esp32Token = '',
 } = {}) {
   let stopFn = null;
   let idleTimer = null;
@@ -59,6 +64,10 @@ export async function startDaemonInstance({
     idleTimer.unref?.();
   };
 
+  const esp32Bridge = esp32Url
+    ? new Esp32HttpBridge({ baseUrl: esp32Url, token: esp32Token })
+    : null;
+
   const wsServer = new PilotWsServer({
     host,
     port,
@@ -67,6 +76,7 @@ export async function startDaemonInstance({
     heartbeatTimeoutMs,
     authTimeoutMs,
     onActivity: resetIdleTimer,
+    esp32Bridge,
   });
 
   await wsServer.start();
@@ -109,7 +119,7 @@ export async function startDaemonInstance({
   });
 
   const discoveryBeacon = host === '0.0.0.0'
-    ? startDiscoveryBeacon({ wsPort: wsAddress.port })
+    ? startDiscoveryBeacon({ wsPort: wsAddress.port, token: esp32Token })
     : null;
 
   stopFn = async (reason = 'manual') => {
@@ -140,7 +150,7 @@ export async function startDaemonInstance({
 
 async function spawnDetachedDaemon(rawArgs, { stateDir, json }) {
   const binPath = fileURLToPath(new URL('../../bin/omniarm.js', import.meta.url));
-  const valueFlags = new Set(['--host', '--port', '--public-url', '--out-dir', '--idle-timeout', '--timeout', '--target']);
+  const valueFlags = new Set(['--host', '--port', '--public-url', '--out-dir', '--esp32-url', '--esp32-token', '--idle-timeout', '--timeout', '--target']);
   const filteredArgs = [];
   for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i];
@@ -219,6 +229,8 @@ export async function runServeCommand(args) {
     port: { type: 'string', default: String(DEFAULT_PORT) },
     'public-url': { type: 'string' },
     'out-dir': { type: 'string', default: DEFAULT_SCREENSHOT_DIR },
+    'esp32-url': { type: 'string' },
+    'esp32-token': { type: 'string' },
     daemon: { type: 'boolean', default: false },
     'idle-timeout': { type: 'string', default: '0' },
   });
@@ -253,6 +265,8 @@ export async function runServeCommand(args) {
     port,
     publicUrl: values['public-url'] || null,
     outDir: values['out-dir'],
+    esp32Url: values['esp32-url'] || process.env.OMNIARM_ESP32_URL || null,
+    esp32Token: values['esp32-token'] || process.env.OMNIARM_API_TOKEN || '',
     idleTimeoutSec,
     stateDir,
   });

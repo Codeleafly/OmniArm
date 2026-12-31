@@ -52,6 +52,13 @@ data class ConnectionUiStatus(
     val latencyMs: Long? = null,
 )
 
+/**
+ * Stage D scaffold: RFC 6455 WebSocket client with HMAC-SHA256 pairing auth
+ * for connecting the Android companion app directly to `omniarm serve`.
+ * In v0.0.1-alpha, `MainActivity` uses Direct ESP32 HTTP (`POST` mutations),
+ * `TorchController`, and UDP 8766 Auto-Find CLI; WS streaming & CameraX
+ * snapshot capture are wired in Stage D.
+ */
 class PilotWsClient(
     private val context: Context,
     private val onCommandRequest: suspend (id: String, command: String, params: kotlinx.serialization.json.JsonObject, uploadedBytes: ByteArray?) -> Unit,

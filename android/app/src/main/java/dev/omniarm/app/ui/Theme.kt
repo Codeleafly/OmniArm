@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 @Immutable
-data class PilotSemanticColors(
+data class OmniArmSemanticColors(
     val success: Color,
     val onSuccess: Color,
     val successContainer: Color,
@@ -40,7 +40,7 @@ data class PilotSemanticColors(
     val onInfoContainer: Color,
 )
 
-private val DarkSemanticColors = PilotSemanticColors(
+private val DarkSemanticColors = OmniArmSemanticColors(
     success = Color(0xFF34D399),
     onSuccess = Color(0xFF003824),
     successContainer = Color(0xFF0D3326),
@@ -54,7 +54,7 @@ private val DarkSemanticColors = PilotSemanticColors(
     onInfoContainer = Color(0xFFBAE6FD),
 )
 
-private val LightSemanticColors = PilotSemanticColors(
+private val LightSemanticColors = OmniArmSemanticColors(
     success = Color(0xFF0F766E),
     onSuccess = Color(0xFFFFFFFF),
     successContainer = Color(0xFFD1FAE5),
@@ -68,9 +68,9 @@ private val LightSemanticColors = PilotSemanticColors(
     onInfoContainer = Color(0xFF0C4A6E),
 )
 
-val LocalPilotSemanticColors = staticCompositionLocalOf { DarkSemanticColors }
+val LocalOmniArmSemanticColors = staticCompositionLocalOf { DarkSemanticColors }
 
-private val PilotDarkColorScheme = darkColorScheme(
+private val OmniArmDarkColorScheme = darkColorScheme(
     primary = Color(0xFF38BDF8),
     onPrimary = Color(0xFF00344C),
     primaryContainer = Color(0xFF0C3550),
@@ -102,7 +102,7 @@ private val PilotDarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA),
 )
 
-private val PilotLightColorScheme = lightColorScheme(
+private val OmniArmLightColorScheme = lightColorScheme(
     primary = Color(0xFF026AA2),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFCFE9FF),
@@ -134,7 +134,7 @@ private val PilotLightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF7F1D1D),
 )
 
-val PilotTypography = Typography(
+val OmniArmTypography = Typography(
     headlineSmall = TextStyle(
         fontSize = 24.sp,
         lineHeight = 30.sp,
@@ -187,7 +187,7 @@ val PilotTypography = Typography(
     ),
 )
 
-val PilotShapes = Shapes(
+val OmniArmShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
@@ -206,8 +206,8 @@ fun OmniArmTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> PilotDarkColorScheme
-        else -> PilotLightColorScheme
+        darkTheme -> OmniArmDarkColorScheme
+        else -> OmniArmLightColorScheme
     }
     val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
 
@@ -221,11 +221,11 @@ fun OmniArmTheme(
         }
     }
 
-    CompositionLocalProvider(LocalPilotSemanticColors provides semanticColors) {
+    CompositionLocalProvider(LocalOmniArmSemanticColors provides semanticColors) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = PilotTypography,
-            shapes = PilotShapes,
+            typography = OmniArmTypography,
+            shapes = OmniArmShapes,
             content = content,
         )
     }

@@ -1,40 +1,40 @@
 # PLAN.md — OmniArm Architecture, BOM & Implementation Blueprint
 
-> **Goal:** Convert **OmniArm**'s proven, zero-dependency AI-agent control bridge into **OmniArm** — a low-cost (**under ₹2,000**), zero-solder, **4-DOF desktop robotic arm** controlled by AI coding agents (e.g., JARVIS, Antigravity, Claude Code, Codex) and a specialized Android companion app.
+> **Goal:** Build **OmniArm** from a zero-dependency Node.js AI-agent bridge architecture into a low-cost (**under ₹2,000**), zero-solder, **4-DOF desktop robotic arm** controlled by AI coding agents (e.g., JARVIS, Antigravity, Claude Code, Codex) and a specialized Android companion app.
 >
-> **Core Concept:** Just like OmniArm gives AI agents *eyes and hands* to operate Android/Desktop/Browser UIs, **OmniArm** gives AI agents **eyes and hands in the physical world**:
-> - **Eyes (External Camera):** An **Android phone mounted outside/above** (NOT on the robot arm) captures the entire robot arm + workspace + objects/paper so the AI model can visually see the arm's full silhouette, target objects, and results.
-> - **Brain (AI Agent / CLI / MCP):** Reused `cli/` daemon (`omniarm serve`) + stdio MCP server (`omniarm-mcp`) + OmniArmScript DSL + geometry `draw` engine.
-> - **Hands (Microcontroller + Servos):** `ESP32-WROOM-32` (38-Pin) driving `4× TowerPro SG92R (180°)` servos with smooth non-blocking `millis()` motion and software angle clamping.
+> **Core Concept:** Give AI agents **eyes and hands in the physical world**:
+> - **Eyes (External Camera — Stage D):** An **Android phone mounted outside/above** (NOT on the robot arm) captures the entire robot arm + workspace + objects/paper so the AI model can visually see the arm's full silhouette, target objects, and results. *(In `v0.0.1-alpha`, the app provides Direct ESP32 HTTP control + `CAMERA` permission + `TorchController` flashlight + Auto-Find CLI; live CameraX snapshot capture is Stage D.)*
+> - **Brain (AI Agent / CLI / MCP):** Zero-dependency `cli/` daemon (`omniarm serve`) + stdio MCP server (`omniarm-mcp`) + OmniScript DSL + geometry `draw` engine + **ESP32 HTTP Bridge (`cli/src/bridge/esp32-http.js`)**.
+> - **Hands (Microcontroller + Servos):** `ESP32-WROOM-32` (38-Pin) running the single consolidated **`04_omniarm_controller`** firmware driving `4× TowerPro SG92R (180°)` servos with smooth non-blocking `millis()` motion and software angle clamping.
 
 ---
 
 ## 1. Collaboration & Project Status
 
-- **Status:** Hardware parts are **NOT purchased yet** (Phase 2). We are designing and preparing firmware, simulator, Android companion app, and GitHub Actions CI ahead of time.
-- **Primary Phase 1 Context:** Software-only JARVIS / OmniArm project for **National Science Day (28 Feb 2027)**.
+- **Status:** Hardware parts are **NOT purchased yet** (Stage E). Firmware, virtual simulator, HTTP bridge, Android companion app, and GitHub Actions CI are built and tested ahead of time.
+- **Primary Context:** Software + affordable robotics showcase for **National Science Day (28 Feb 2027)**.
 - **Dev Environment Constraints (CRITICAL):**
   - **Device:** Android phone + **Termux ONLY** (no PC/laptop).
   - **Data quota:** Limited (~1 GB/day).
   - **Forbidden on Termux:** Do NOT install JDK, Gradle, Android SDK, NDK, Arduino IDE, or `arduino-cli` locally.
   - **Required Build & Flash Pipeline:**
-    1. Edit lightweight `.ino` / `.cpp` / `.js` / `.kt` files in Termux.
+    1. Edit lightweight `.ino` / `.h` / `.js` / `.kt` files in Termux.
     2. Compile in the cloud via **GitHub Actions CI**:
        - Node.js CLI tests (`cli-test`)
-       - ESP32 firmware via `arduino-cli` (`esp32:esp32:esp32` + `ESP32Servo`) → single merged binary **`*.ino.merged.bin`**
+       - ESP32 firmware via `arduino-cli` (`esp32:esp32:esp32:PartitionScheme=default` + `ESP32Servo`) → trimmed single merged binary **`04_omniarm_controller.ino.merged.bin`** (well under 2 MB!)
        - Android APK via Gradle (`android-check`)
-    3. Download `.merged.bin` (~0.3–1.5 MB) to phone → flash to ESP32 Micro-USB port via **Android OTG adapter + data-capable USB cable** (e.g., `ESPFlash`) at offset **`0x0`**.
-    4. *Partition Note:* If Wi-Fi + Bluetooth/BLE together exceed the default app partition, use `PartitionScheme=huge_app` (`3 MB` app space on `4 MB` Flash).
+    3. Download `.merged.bin` to phone → flash to ESP32 Micro-USB port via **Android OTG adapter + data-capable USB cable** (e.g., `ESPFlash`) at offset **`0x0`**.
+    4. *OTA Trade-off:* `ArduinoOTA` is intentionally skipped in `v0.0.1-alpha` to keep the merged binary compact and avoid exposing an unauthenticated wireless flashing surface on exhibition Wi-Fi. Optional OTA may be added behind a build flag after hardware bring-up.
 
 ---
 
-## 2. System Topology (External Phone Camera + AI Agent Loop)
+## 2. System Topology (ESP32 HTTP Bridge + External Phone Camera)
 
 ```text
 +---------------------------+     MCP / CLI flags     +--------------------------------------+
 | AI Agent (JARVIS /        | ----------------------> | omniarm CLI & omniarm-mcp (`cli/`)   |
-| Antigravity / Claude)     | <-- camera frame PNG +  | (Pure Node.js ESM, 0 runtime deps)   |
-|                           |     joint angles JSON   +------------------+-------------------+
+| Antigravity / Claude)     | <-- angles JSON +       | (Pure Node.js ESM, 0 runtime deps)   |
+|                           |     camera frame (Stg D)+------------------+-------------------+
 +---------------------------+                                            |
                                                              Local IPC Unix Socket
                                                          (~/.omniarm/ipc.sock, 0600)
@@ -43,21 +43,21 @@
                                                       | `omniarm serve` Daemon               |
                                                       | - Custom RFC 6455 WS Server          |
                                                       | - HMAC-SHA256 Auth + Token Rotation  |
-                                                      | - Multi-target Router (esp32/android)|
-                                                      | - Action History + Idempotency Cache |
+                                                      | - ESP32 HTTP Bridge (`--esp32-url`)  |
+                                                      | - UDP 8766 Beacon (+ optional tag)   |
                                                       +------+-----------------------+-------+
                                                              |                       |
-                                             (ws:// or wss://)                       (ws:// or wss://)
+                                        (HTTP POST + X-OmniArm-Token)     (Stage D: ws:// / wss://)
                                                              |                       |
                   +------------------------------------------v---+           +-------v----------------------------+
-                  | ESP32-WROOM-32 (`firmware/`, 38-Pin)         |           | Specialized Android App (`android/`)|
-                  | - 4× TowerPro SG92R 180° (D18,D19,D23,D25)   |           | - External Overhead/Side Camera     |
-                  | - Smooth non-blocking millis() interpolation |           |   (captures FULL arm + workspace!)  |
-                  | - Per-joint soft min/max angle clamping      |           | - Live 4-Joint Sliders (0°–180°)    |
-                  | - Standalone Wi-Fi AP mode (192.168.4.1)     |           | - Emergency STOP (E-STOP) + Pause   |
-                  |   OR WS Client connected to `omniarm serve`  |           | - Preset Poses (Home/Pick/Drop/Wave)|
-                  +----------------------------------------------+           | - Dual Mode: Direct AP or Daemon WS |
-                                                                             +------------------------------------+
+                  | ESP32-WROOM-32 (`04_omniarm_controller`)     |           | Specialized Android App (`android/`)|
+                  | - 4× TowerPro SG92R 180° (D18,D19,D23,D25)   |           | - v0.0.1-alpha: Direct ESP32 HTTP  |
+                  | - Staggered boot centering (1-by-1, 180ms)   |           |   (`POST`, 50ms debounce) + CAMERA |
+                  | - Smooth non-blocking millis() interpolation |           |   permission + TorchController     |
+                  | - Per-joint soft min/max angle clamping      |           | - Auto-Find CLI (UDP 8766)         |
+                  | - Offline CSS AP Dashboard (192.168.4.1)     |           | - Opt-in Local LAN HTTP toggle*    |
+                  | - Wi-Fi reconnect + fallback AP              |           | - Stage D: CameraX + WS streaming  |
+                  +----------------------------------------------+           +------------------------------------+
                   +----------------------------------------------+
                   | Virtual Arm Simulator (`cli/src/sim/`)       |
                   | - Pure Node.js mock ESP32 for zero-hardware  |
@@ -65,16 +65,13 @@
                   +----------------------------------------------+
 ```
 
-### Typical AI Agent Control Loop (Like OmniArm, for Physical Space)
-1. Start daemon once: `omniarm serve` (prints smart pairing URL).
-2. Connect targets:
-   - **External Camera Phone** (running specialized OmniArm Android app, positioned outside/above the arm so the full robot body & workspace are visible).
-   - **ESP32 Arm** (or `cli/src/sim/virtual-arm.js` simulator while hardware isn't purchased yet).
-3. **Observe:** `omniarm observe --json` (or `arm_observe` MCP tool) returns:
-   - Latest **external phone camera frame** (showing arm position + objects + paper)
-   - Current **servo telemetry JSON** (`base`, `shoulder`, `elbow`, `claw` angles, `moving`, `paused`, `estop`, `uptimeMs`)
-4. **Act:** AI agent issues safe physical commands (`arm_move`, `arm_grip`, `arm_pose`, `arm_home`, `arm_sequence`, `arm_draw`, `arm_stop`, `arm_estop`).
-5. **Re-observe & Verify:** Capture updated phone camera frame + angles to confirm pick/place or drawing result!
+*\*Android OS `network_security_config.xml` still enforces cleartext HTTP restrictions to `192.168.4.1`, `127.0.0.1`, and `localhost` unless using HTTPS or `omniarm serve`.*
+
+### Typical Control Loop
+1. **Direct CLI (no daemon needed):** `omniarm esp32 status --url http://192.168.4.1` or `omniarm esp32 move --base 120 --interrupt`.
+2. **Daemon + MCP Bridge:** `omniarm serve --host 0.0.0.0 --esp32-url http://192.168.4.1 [--esp32-token <secret>]`.
+3. **Zero-Hardware Testing:** Run `cli/src/sim/virtual-arm.js` tests offline on Termux.
+4. **External Camera (Stage D):** Mount Android phone outside/above workspace for live CameraX `camera.snapshot` + `TorchController` illumination.
 
 ---
 
@@ -168,17 +165,14 @@
 - **Common Ground:** All 4 servo **Brown/Black** wires + External `5V` (`−`) + **ESP32 `GND`** → Breadboard **`−` (`GND`)** rail.
 - **Stabilizer Capacitor (`1000µF`):** Long leg (`+`) → Breadboard **`+`** rail | Short stripe leg (`−`) → Breadboard **`−`** rail (prevents servo startup voltage dips & ESP32 brownout resets).
 - **Important 38-Pin Note:** Do **NOT** connect `5V` to any `GPIO` or `3V3` pin. Avoid `GPIO 6–11` (internal Flash), `TX0/RX0` (USB flashing), and boot strapping pins (`D0`, `D2`, `D12`).
-- **Actuator Safety:** Strictly **`SG92R 180°` positional servos** (never `360°` continuous). Always center all 4 servos to `90°` **before** tightening white plastic horns.
+- **Actuator Safety:** Strictly **`SG92R 180°` positional servos** (never `360°` continuous). Always center all 4 servos to `90°` **before** tightening white plastic horns (the single `04_omniarm_controller` firmware does staggered 1-by-1 boot centering + has the **AUTO 1-BY-1 CENTER 90°** button).
 - **Code Flash:** Strictly via ESP32 Micro-USB port (OTG + data cable), keeping external `5V` servo supply **OFF** during flashing.
 - **Reference Images (`circuit_images/`):**
-  - Primary wiring (no purple board): `1798649039550.png`
   - ESP32 38-pin anatomy: `1798644108750.png`
   - ESP32 6 pin groups cheat sheet: `1798644530735.png`
   - SG92R 180° & 90° centering: `1798645368681.png`
   - Breadboard X-ray basics: `1798642220776.png`
-  - AI mockup motor map (reference only): `1798644424572.png`
-  - Older 30-pin wiring diagram (reference only): `1798640902580.png`
-  - *(Note: A4 Sunboard cutout blueprint image is not yet in `circuit_images/`.)*
+  - Mechanical motor pin map (reference overlay): `1798644424572.png`
 
 ### Mechanical Frame — A4 Cutout Dimensions (`3mm Sunboard / Sunpack`, 13 Parts)
 - `A1` Base Plate: `120 × 120 mm` (`23 × 12.5 mm` center servo slot)
@@ -193,121 +187,72 @@
 
 ---
 
-## 5. OmniArm → OmniArm Conversion Map (Keep/Rename vs Remove)
-
-*(Reuse the proven zero-dependency AI-agent bridge; remove unrelated OS automation code.)*
-
-### Keep & Rename/Adapt
-| Current OmniArm Module | OmniArm Role | Action |
-| :--- | :--- | :--- |
-| `cli/src/ws/frames.js` & `ws/server.js` | Multi-target RFC 6455 WS server (`esp32`, `android`, `sim`) | **Keep & Rename** |
-| `cli/src/auth/hmac.js` | Pairing code + HMAC-SHA256 + session token rotation | **Keep & Reuse** |
-| `cli/src/ipc/*` | Local daemon IPC (`serve`, `pair`, `devices`, `status`, `stop`) | **Keep & Rename** |
-| `cli/src/mcp/server.js` | Stdio MCP server (`omniarm-mcp`, protocol `2025-11-25`) | **Adapt Tools** (`omni_*` → `arm_*`) |
-| `cli/src/protocol/schema.js` | Command validation & `ERROR_CODES` | **Replace Commands** (OS → `arm.*`) |
-| `cli/src/engine/draw.js` | 20 geometry primitives (`line`, `triangle`, `circle`, `star`, `svg_path`) | **Adapt** (2D sketch-pen shapes → joint paths) |
-| `cli/src/engine/omniscript.js` + `expr.js` | Flat zero-AST DSL (`repeat`, `if`, `let`, `log`) | **Adapt** → OmniArmScript routines |
-| `android/app/.../network/PilotWsClient.kt` | WS client to `omniarm serve` (or direct ESP32 AP) | **Keep & Rename** |
-| `android/app/.../security/HmacAuth.kt` & `SafetyGate.kt` | Auth + Pause / E-STOP safety gate | **Keep & Rename** |
-| `android/app/.../service/PilotForegroundService.kt` | Persistent foreground notification + E-STOP/Pause | **Keep & Rename** |
-| `android/app/.../ui/Theme.kt` & `HomeScreen.kt` | Material You Compose UI → Sliders + Camera Preview + E-STOP | **Redesign** |
-| `.github/workflows/ci.yml` | Cloud CI for Node.js CLI + Android APK | **Update + Add `esp32-check`** |
-
-### Remove (Not Needed for OmniArm)
-- `extension/` — Entire Chromium MV3 browser extension.
-- `desktop/` — Entire Go Windows/Linux/macOS agent.
-- `android/app/src/main/java/.../accessibility/` — `GestureEngine`, `UiTreeSerializer`, `UiNavigator`, `ComboEngine`, `PilotAccessibilityService`.
-- `android/app/src/main/java/.../ime/` — `OmniArmImeService`, `KeyCodeMapper`.
-- `android/app/src/main/java/.../capture/` — `ScreenCaptureManager`, `InternalAudioRecorder` (replace with external **CameraX** capture for arm observation!).
-- `android/app/src/main/java/.../files/` & `github`/`play` dual-flavor split (collapse to a single clean APK).
-- `android/app/src/main/java/.../ui/RestrictedSettingsSheet.kt`.
-- OS-specific CLI commands (`screenshot` UI map, `ui-tree`, `tap/click/swipe/pinch/joystick`, `type/key/hotkey`, `windows`, `browser`, `clipboard`, `files`, `audio`, `shell`, `fill_form`, `highlight`, `region_hash`).
-
----
-
-## 6. OmniArm Wire Protocol & MCP Tool Surface
+## 5. Wire Protocol & Preemptive Interrupt Parity
 
 ### Platforms (`SUPPORTED_PLATFORMS`)
-- `esp32` — Physical `ESP32-WROOM-32` robotic arm (`firmware/`)
+- `esp32` — Physical `ESP32-WROOM-32` robotic arm via HTTP bridge (`cli/src/bridge/esp32-http.js`)
 - `android` — Specialized external phone camera + manual slider/E-STOP controller (`android/`)
 - `sim` — Pure Node.js virtual arm simulator (`cli/src/sim/virtual-arm.js`)
 
-### Core Wire Commands (`DEVICE_COMMANDS`)
-- **ESP32 / Simulator (`esp32`, `sim`):**
-  - `arm.status` — Current/target joint angles, `moving`, `paused`, `estop`, `uptimeMs`
-  - `arm.move` — Smooth clamped move `{ base?, shoulder?, elbow?, claw?, speed? }`
-  - `arm.home` — Safe `90°` center across all 4 joints
-  - `arm.grip` — `{ state: "open" | "close" }` or explicit `angle`
-  - `arm.pose` — Named poses (`home`, `pick`, `drop`, `wave`, save/play custom)
-  - `arm.sequence` — Multi-step pose array execution (with per-step `holdMs`)
-  - `arm.draw` — Compiled 2D sketch-pen shapes (square, triangle, `"HI"`)
-  - `arm.calibrate` — Per-joint zero offset & soft `min/max` limits
-  - `arm.stop` — Graceful stop at current interpolated angle
-  - `arm.interrupt` — **Preemptive Interrupt**: immediately cancels any running move/sequence/draw, records the interrupted `commandId` & joint angles, and optionally executes a replacement `nextCommand` (`arm.move`, `arm.home`, `arm.grip`, `arm.pose`, `arm.sequence`) in one atomic round-trip!
-  - `arm.estop` — Immediate emergency lock/halt (requires explicit resume)
-  - `arm.led` — Built-in `D2` status LED feedback
-- **External Camera Phone (`android`):**
-  - `camera.snapshot` — Capture high/medium-res frame of the **full robot arm + workspace** (saved to `./screenshots_omniArm/`)
-  - `camera.stream_frame` — Lightweight preview frame for fast observe loops
-
-### MCP Tools (`omniarm-mcp`)
-Renamed from `omni_*` to clean robot-arm tools:
-`arm_status`, `arm_devices`, `arm_observe` *(external phone camera frame + servo angles)*, `arm_move`, `arm_home`, `arm_grip`, `arm_pose`, `arm_sequence`, `arm_script`, `arm_draw`, `arm_calibrate`, `arm_stop`, `arm_estop`, `arm_camera_snapshot`.
+### Core Commands (`DEVICE_COMMANDS`)
+- `arm.status` (`GET /api/status`) — Current/target physical angles, `speedLevel`, `moving`, `estop`, `ledOn`, `queuePending`, `interruptCount`, `epoch`, `uptimeMs`
+- `arm.move` (`POST /api/move`) — Smooth clamped move `{ base?, shoulder?, elbow?, claw?, interrupt? }` (returns HTTP `409 ERR_ESTOP_ACTIVE` if locked)
+- `arm.home` (`POST /api/home`) — Safe `90°` center across all 4 joints
+- `arm.center_seq` (`POST /api/center-seq`) — Safe 1-by-1 90° calibration (prevents brownout spike)
+- `arm.sweep_test` (`POST /api/sweep-test`) — Per-joint wiring verification test
+- `arm.wave` (`POST /api/wave`) — Science Day wave demo
+- `arm.grip` (`POST /api/grip`) — `{ state: "open" | "close" }` or explicit `angle`
+- `arm.pose` — Named poses (`home`, `pick`, `drop`, `wave`)
+- `arm.sequence` — Multi-step pose array execution (virtual simulator; ESP32 uses built-in demos & bounded `MAX_QUEUE = 16`)
+- `arm.calibrate` (`POST /api/calibrate`) — Per-joint zero offset (`-45..45`) & soft `min/max` limits (logical input + offset → clamped physical servo angle)
+- `arm.stop` / `arm.interrupt` (`POST /api/interrupt`) — **Preemptive Interrupt**: immediately halts active motion/queue, bumps `epoch` and `interruptCount`, and optionally executes a replacement move/command. *(Note: rich `lastInterruptedTask` metadata is tracked in `virtual-arm.js`; ESP32 reports `epoch`, `interruptCount`, and `interrupted` boolean to stay minimal in RAM.)*
+- `arm.estop` (`POST /api/estop`) — Emergency lock/halt (`action=engage` always fails safe and is never blocked by auth; holds current interpolated position — cut external `5V` power if a servo is mechanically jammed)
+- `arm.led` (`POST /api/led`) — Built-in `D2` status LED feedback (synced with `ledOn`)
+- `camera.torch` — Android Camera2 flashlight toggle (`TorchController`, synced via `TorchCallback`)
+- `camera.snapshot` / `camera.stream_frame` — External phone camera capture *(Stage D)*
 
 ---
 
-## 7. Target Repository Layout
+## 6. Repository Layout
 
 ```text
 OmniArm/
 ├── PLAN.md                           # This blueprint (BOM, pins, architecture & roadmap)
 ├── AGENTS.md                         # Repo engineering rules & Termux constraints
 ├── README.md                         # Setup, BOM summary, quickstart & safety checklist
+├── CHANGELOG.md                      # Version history (v0.0.1-alpha)
 ├── circuit_images/                   # Reference wiring & ESP32 pinout sheets
 ├── cli/                              # Pure Node.js ESM (`omniarm`, `omniarm-mcp`)
 │   ├── bin/                          # omniarm.js, omniarm-mcp.js
 │   └── src/
 │       ├── auth/                     # HMAC-SHA256 pairing & session tokens
+│       ├── bridge/                   # esp32-http.js (HTTP POST bridge for real ESP32)
+│       ├── discovery/                # udp-beacon.js (UDP 8766 + optional HMAC tag)
 │       ├── ws/                       # RFC 6455 WS server & multi-target router
 │       ├── ipc/                      # Local Unix socket daemon IPC
 │       ├── protocol/                 # arm.* & camera.* schemas + validators
-│       ├── mcp/                      # stdio MCP server (arm_* tools)
-│       ├── engine/                   # OmniArmScript DSL + 2D draw → joint compiler
+│       ├── mcp/                      # stdio MCP server
+│       ├── engine/                   # OmniScript DSL + 2D draw compiler
 │       ├── sim/                      # Virtual ESP32 arm simulator (zero-hardware testing!)
-│       └── commands/                 # serve, pair, devices, observe, move, draw, script...
-├── firmware/                         # ESP32-WROOM-32 Arduino sketches (CI-compiled)
-│   ├── config/
-│   │   └── omniarm_config.h          # Locked pins (D18,D19,D23,D25) & soft min/max limits
-│   ├── lib/
-│   │   └── motion_engine/            # Non-blocking millis() interpolation + clamping
-│   ├── 01_center90/                  # Stage 1: 90° calibration before attaching horns
-│   ├── 02_smooth_motion/             # Stage 2: Clamped smooth sweep test
-│   ├── 03_demo_sequences/            # Stage 3: Pick-and-drop + bold sketch-pen demo
-│   └── 04_omniarm_controller/        # Stage 4: Wi-Fi AP (192.168.4.1) + WS Agent client
-├── android/                          # Specialized OmniArm Android App (Camera + Controller)
-│   └── app/src/main/java/...         # CameraX external eye + Sliders + E-STOP + WS Client
+│       └── commands/                 # serve, esp32, pair, devices, observe, draw, script...
+├── firmware/                         # Consolidated ESP32-WROOM-32 firmware (CI-compiled)
+│   ├── libraries/OmniArmCore/src/    # omniarm_config.h + motion_engine.h
+│   ├── 04_omniarm_controller/        # Single all-in-one daily-driver sketch
+│   └── scripts/trim-merged-bin.mjs   # Strips trailing 0xFF padding (4 KB aligned)
+├── android/                          # Companion Android App (v0.0.1-alpha: HTTP + Torch)
+│   └── app/src/main/java/dev/omniarm/app/
 └── .github/workflows/
-    ├── ci.yml                        # cli-test + esp32-check + android-check
+    ├── ci.yml                        # cli-test + android-check
+    ├── build_esp32.yml               # Compiles 04_omniarm_controller -> trimmed *.merged.bin
     └── release.yml                   # Publishes *.ino.merged.bin + APK + CLI tarball
 ```
 
 ---
 
-## 8. Implementation Roadmap (Milestones)
+## 7. Implementation Roadmap (Milestones)
 
-1. **Stage A — Archive & Cleanup (Branch `feat/omniarm-pivot`):**
-   - Tag/branch old OmniArm state (`archive/omniarm`) so nothing is ever lost.
-   - Remove `extension/`, `desktop/`, and OS-automation code from `android/` and `cli/`.
-2. **Stage B — CLI, MCP & Virtual Arm Simulator:**
-   - Rename `omniarm` → `omniarm` / `omniarm-mcp`.
-   - Swap `schema.js` commands to `arm.*` + `camera.*`.
-   - Build `cli/src/sim/virtual-arm.js` so AI agents can test the full observe-move-draw loop on Termux with **zero hardware**.
-3. **Stage C — ESP32 Firmware + GitHub Actions CI (`build_esp32.yml`):**
-   - Create `omniarm_config.h` + `motion_engine` + `01_center90.ino` through `04_omniarm_controller.ino`.
-   - Add `esp32-check` workflow compiling with `arduino-cli` (`esp32:esp32:esp32` + `ESP32Servo`) into `*.ino.merged.bin`.
-4. **Stage D — Specialized Android Companion App:**
-   - Strip Accessibility/IME/MediaProjection/Files.
-   - Add **CameraX** external overhead/side camera capture (`camera.snapshot`) + 4-joint sliders + E-STOP + Preset Poses + dual mode (direct AP `192.168.4.1` or `omniarm serve` WS).
-5. **Stage E — Physical Build (When Parts Arrive):**
-   - Cut 13 Sunboard/Sunpack parts, wire breadboard + `1000µF` cap + `Common GND`.
-   - Flash `01_center90.ino.merged.bin` via OTG (`0x0`), center servos, attach white horns, assemble, then flash `04_omniarm_controller.ino.merged.bin`.
+1. **Stage A — Archive & Cleanup:** Done. Removed browser extension, Go desktop agent, and Android Accessibility/IME/MediaProjection/file-manager modules.
+2. **Stage B — CLI, MCP, ESP32 HTTP Bridge & Virtual Arm Simulator:** Done. Zero-dep `omniarm`/`omniarm-mcp`, `cli/src/bridge/esp32-http.js`, `omniarm esp32`, and `cli/src/sim/virtual-arm.js`.
+3. **Stage C — Consolidated ESP32 Firmware + Cloud CI:** Done. Single all-in-one `04_omniarm_controller.ino` with staggered boot centering, `POST`-only mutations, HTTP `409` E-STOP conflict checks, offline dashboard CSS, Wi-Fi reconnect + fallback AP, hardened UDP `8766` discovery, and trimmed `.merged.bin` CI build.
+4. **Stage D — CameraX External Eye & WS Streaming:** Add live CameraX `camera.snapshot` capture and wire `PilotForegroundService` / `PilotWsClient` into the Android UI.
+5. **Stage E — Physical Build (When Parts Arrive):** Cut 13 Sunboard/Sunpack parts, wire breadboard + `1000µF` cap + `Common GND`, flash `04_omniarm_controller.ino.merged.bin` via OTG (`0x0`), run **AUTO 1-BY-1 CENTER 90°**, attach white horns, and assemble!

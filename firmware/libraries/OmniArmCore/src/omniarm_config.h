@@ -39,19 +39,29 @@ constexpr int CLAW_CLOSE_DEG   = 120;
 constexpr uint8_t  DEFAULT_STEP_DEG      = 2;
 constexpr uint32_t DEFAULT_STEP_DELAY_MS = 15;
 
+// Boot stagger delay between attaching each servo (avoids 4-servo brownout spike)
+constexpr uint32_t BOOT_ATTACH_STAGGER_MS = 180;
+
 // Security & Failsafe Defaults
-// IMPORTANT: Override OMNIARM_AP_PASS & OMNIARM_API_TOKEN via build flags or local header
-// before public exhibition! Never commit real passwords/tokens to Git.
+// IMPORTANT: Override OMNIARM_AP_PASS & OMNIARM_API_TOKEN via compiler build flags
+// (-DOMNIARM_AP_PASS="..." -DOMNIARM_API_TOKEN="...") or an untracked local header
+// before any public exhibition! Never commit real passwords/tokens to Git.
 #ifndef OMNIARM_AP_SSID_PREFIX
 #define OMNIARM_AP_SSID_PREFIX "OmniArm"
 #endif
 
+#ifndef OMNIARM_DEFAULT_AP_PASS
+#define OMNIARM_DEFAULT_AP_PASS "ChangeMe-OmniArm90"
+#endif
+
 #ifndef OMNIARM_AP_PASS
-#define OMNIARM_AP_PASS "ChangeMe-OmniArm90"
+#define OMNIARM_AP_PASS OMNIARM_DEFAULT_AP_PASS
+#warning "OmniArm: using default OMNIARM_AP_PASS. Override via build flags before public demo."
 #endif
 
 #ifndef OMNIARM_API_TOKEN
 #define OMNIARM_API_TOKEN "" // Empty = local AP-only demo; set non-empty to require X-OmniArm-Token
+#warning "OmniArm: OMNIARM_API_TOKEN is empty (auth disabled in AP demo mode). Set a token for LAN/exhibition use."
 #endif
 
 constexpr uint32_t OMNIARM_MAX_CLIENTS = 2;

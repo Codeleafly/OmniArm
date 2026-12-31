@@ -20,7 +20,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Lightweight foreground service keeping OmniArm connection + E-STOP/Pause kill-switch alive.
+ * Stage D scaffold: optional foreground service for keeping a persistent
+ * `omniarm serve` WebSocket link ([PilotWsClient]) and Pause kill-switch alive.
+ * In v0.0.1-alpha, `MainActivity` uses Direct ESP32 HTTP + TorchController +
+ * UDP Auto-Find CLI directly without starting this service yet.
  */
 class PilotForegroundService : Service() {
     companion object {
@@ -91,7 +94,7 @@ class PilotForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (paused) "OmniArm (Paused)" else "OmniArm Ready")
             .setContentText("External Camera & 4-DOF Controller")
             .setContentIntent(openIntent)

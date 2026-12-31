@@ -9,7 +9,8 @@ Zero-dependency cross-platform remote automation bridge (Android, Windows, Linux
 Usage: omniarm <command> [options]
 
 Daemon & Multi-Device:
-  serve              Start WebSocket + local IPC multi-device daemon
+  serve              Start WebSocket + local IPC multi-device daemon (optional --esp32-url HTTP bridge)
+  esp32              Send direct HTTP commands to ESP32-WROOM-32 (POST mutations + X-OmniArm-Token)
   pair               Issue a new single-use pairing URL for another device
   devices            List all connected Android/Windows/Linux/macOS/Browser targets
   status             Show daemon status, connected devices, and latency
@@ -75,6 +76,7 @@ Global Flags:
 // Lazy-load command modules so only the invoked command is imported (instant startup).
 const COMMANDS = {
   serve: async (args) => (await import('../src/commands/serve.js')).runServeCommand(args),
+  esp32: async (args) => (await import('../src/commands/esp32.js')).runEsp32Command(args),
   pair: async (args) => (await import('../src/commands/device.js')).runPairCommand(args),
   devices: async (args) => (await import('../src/commands/device.js')).runDevicesCommand(args),
   status: async (args) => (await import('../src/commands/device.js')).runStatusCommand(args),
@@ -144,7 +146,8 @@ async function main() {
 
 function wantsJsonFlag(argv) {
   const valueFlags = new Set([
-    '--host', '--port', '--public-url', '--out-dir', '--idle-timeout', '--timeout', '--target',
+    '--host', '--port', '--public-url', '--out-dir', '--esp32-url', '--esp32-token', '--token', '--idle-timeout', '--timeout', '--target',
+    '--base', '--shoulder', '--elbow', '--claw', '--joint', '--offset', '--min', '--max',
     '--name', '--method', '--duration', '--source', '--x', '--y', '--x1', '--y1',
     '--x2', '--y2', '--scale', '--spread', '--strokes', '--segments', '--text', '--key', '--keys',
     '--action', '--repeat', '--button', '--clicks', '--direction', '--amount',

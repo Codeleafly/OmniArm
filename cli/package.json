@@ -27,12 +27,11 @@
     "test": "node --test test/*.test.js"
   },
   "keywords": [
-    "android",
-    "windows",
-    "linux",
-    "macos",
-    "automation",
-    "accessibility",
+    "esp32",
+    "robotics",
+    "servo",
+    "omniarm",
+    "mcp",
     "ai-agent",
     "websocket",
     "cli"

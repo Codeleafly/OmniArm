@@ -3,12 +3,14 @@ package dev.omniarm.app.network
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 
 data class DiscoveredServer(
     val host: String,
@@ -32,19 +34,29 @@ object DiscoveryClient {
         try {
             socket = DatagramSocket(null).apply {
                 reuseAddress = true
-                soTimeout = timeoutMs
                 bind(InetSocketAddress(DISCOVERY_PORT))
             }
+            val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
             val buf = ByteArray(256)
-            val packet = DatagramPacket(buf, buf.size)
-            socket.receive(packet)
-            val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-            val obj = json.parseToJsonElement(text).jsonObject
-            if (obj["omniarm"]?.jsonPrimitive?.intOrNull != 1) return@withContext null
-            val port = obj["port"]?.jsonPrimitive?.intOrNull ?: 8765
-            val name = obj["name"]?.jsonPrimitive?.content ?: "omniarm-server"
-            val host = packet.address?.hostAddress ?: return@withContext null
-            DiscoveredServer(host = host, wsPort = port, name = name)
+            while (true) {
+                val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt()
+                if (remainingMs <= 0) return@withContext null
+                socket.soTimeout = remainingMs
+                val packet = DatagramPacket(buf, buf.size)
+                try {
+                    socket.receive(packet)
+                } catch (_: SocketTimeoutException) {
+                    return@withContext null
+                }
+                val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8).trim()
+                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: continue
+                if (obj["omniarm"]?.jsonPrimitive?.intOrNull != 1) continue
+                val port = obj["port"]?.jsonPrimitive?.intOrNull ?: continue
+                if (port !in 1024..65535) continue
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "omniarm-server"
+                val host = packet.address?.hostAddress ?: continue
+                return@withContext DiscoveredServer(host = host, wsPort = port, name = name)
+            }
         } catch (_: Exception) {
             null
         } finally {

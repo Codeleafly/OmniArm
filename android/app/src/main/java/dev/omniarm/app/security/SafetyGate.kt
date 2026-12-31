@@ -19,7 +19,7 @@ import java.util.Locale
 import java.util.UUID
 
 class PausedByUserException(
-    message: String = "Remote control is paused on the Android device.",
+    message: String = "OmniArm control is paused on the Android device.",
 ) : IllegalStateException(message)
 
 data class CommandLogEntry(
@@ -43,9 +43,6 @@ object SafetyGate {
     private val _confirmSensitiveActions = MutableStateFlow(true)
     val confirmSensitiveActions: StateFlow<Boolean> = _confirmSensitiveActions.asStateFlow()
 
-    private val _includeNonInteractiveNodes = MutableStateFlow(false)
-    val includeNonInteractiveNodes: StateFlow<Boolean> = _includeNonInteractiveNodes.asStateFlow()
-
     private val _pendingConfirmation = MutableStateFlow<PendingActionConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingActionConfirmation?> = _pendingConfirmation.asStateFlow()
 
@@ -68,10 +65,6 @@ object SafetyGate {
 
     fun setConfirmSensitiveActions(enabled: Boolean) {
         _confirmSensitiveActions.value = enabled
-    }
-
-    fun setIncludeNonInteractiveNodes(enabled: Boolean) {
-        _includeNonInteractiveNodes.value = enabled
     }
 
     /**
