@@ -51,6 +51,14 @@ jobs:
               "build_out/${sketch}/${sketch}.ino.merged.bin" \
               "esp32_dist/omniarm-${sketch}-${TAG_NAME}.merged.bin"
           done
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32:PartitionScheme=huge_app \
+            --library firmware/libraries/OmniArmCore \
+            --output-dir "build_out/05_ble_autoconnect" \
+            "firmware/05_ble_autoconnect"
+          node firmware/scripts/trim-merged-bin.mjs \
+            "build_out/05_ble_autoconnect/05_ble_autoconnect.ino.merged.bin" \
+            "esp32_dist/omniarm-05_ble_autoconnect-${TAG_NAME}.merged.bin"
           ls -lh esp32_dist
 
       - uses: actions/upload-artifact@v6

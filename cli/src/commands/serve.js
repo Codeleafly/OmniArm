@@ -10,6 +10,7 @@ import {
   getStateDir,
 } from '../config.js';
 import { AuthManager } from '../auth/hmac.js';
+import { startDiscoveryBeacon } from '../discovery/udp-beacon.js';
 import { readDaemonState } from '../ipc/client.js';
 import { IpcServer } from '../ipc/server.js';
 import { ERROR_CODES, ProtocolError } from '../protocol/schema.js';
@@ -107,9 +108,14 @@ export async function startDaemonInstance({
     resolveStopped = resolve;
   });
 
+  const discoveryBeacon = host === '0.0.0.0'
+    ? startDiscoveryBeacon({ wsPort: wsAddress.port })
+    : null;
+
   stopFn = async (reason = 'manual') => {
     if (closed) return;
     closed = true;
+    discoveryBeacon?.close();
     if (idleTimer) {
       clearTimeout(idleTimer);
       idleTimer = null;

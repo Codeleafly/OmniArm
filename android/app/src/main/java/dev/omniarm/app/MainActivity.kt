@@ -10,8 +10,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import dev.omniarm.app.camera.TorchController
+import dev.omniarm.app.network.DiscoveryClient
 import dev.omniarm.app.ui.ArmUiState
+import kotlinx.coroutines.launch
 import dev.omniarm.app.ui.OmniArmHomeScreen
 import dev.omniarm.app.ui.OmniArmTheme
 import kotlinx.serialization.json.Json
@@ -111,6 +114,22 @@ class MainActivity : ComponentActivity() {
                     },
                     onRefreshStatus = {
                         sendArmGet("/api/status", "Status updated")
+                    },
+                    onDiscoverCli = {
+                        uiState = uiState.copy(cliServerUrl = "Scanning LAN (UDP 8766)...")
+                        lifecycleScope.launch {
+                            val found = DiscoveryClient.discoverOnce(3500)
+                            uiState = if (found != null) {
+                                uiState.copy(
+                                    cliServerUrl = "${found.wsUrl} (${found.name})",
+                                    statusText = "Found CLI server automatically at ${found.host}",
+                                )
+                            } else {
+                                uiState.copy(
+                                    cliServerUrl = "Not found (run: omniarm serve --host 0.0.0.0)",
+                                )
+                            }
+                        }
                     },
                     onInterrupt = {
                         sendArmGet("/api/interrupt", "Interrupted active motion")

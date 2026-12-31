@@ -40,6 +40,7 @@ data class ArmUiState(
     val ledOn: Boolean = false,
     val estop: Boolean = false,
     val speedLevel: String = "normal",
+    val cliServerUrl: String = "Not discovered yet",
     val telemetryLine: String = "Angles: — | Queue: 0 | Interrupts: 0",
     val statusText: String = "Ready — connect phone to OmniArm-XXXX AP",
 )
@@ -59,6 +60,7 @@ fun OmniArmHomeScreen(
     onGrip: (state: String) -> Unit,
     onSpeedChange: (level: String) -> Unit,
     onRefreshStatus: () -> Unit,
+    onDiscoverCli: () -> Unit,
     onInterrupt: () -> Unit,
     onEstopEngage: () -> Unit,
     onEstopClear: () -> Unit,
@@ -132,12 +134,20 @@ fun OmniArmHomeScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    Text(
+                        text = "CLI Server: ${state.cliServerUrl}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onRefreshStatus, modifier = Modifier.weight(1f)) {
                             Text("REFRESH")
                         }
+                        OutlinedButton(onClick = onDiscoverCli, modifier = Modifier.weight(1f)) {
+                            Text("AUTO-FIND CLI")
+                        }
                         OutlinedButton(onClick = onToggleLed, modifier = Modifier.weight(1f)) {
-                            Text(if (state.ledOn) "LED D2: ON" else "LED D2: OFF")
+                            Text(if (state.ledOn) "LED: ON" else "LED: OFF")
                         }
                     }
                 }
